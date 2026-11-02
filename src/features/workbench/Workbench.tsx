@@ -12,6 +12,7 @@ import { useMeasurement } from '../../quantum/useMeasurement';
 import { components, Component, setRoute, disconnectRoute, replaceRoutes, formatQuantumParams } from '../../patching/patchingSlice';
 import { loadState, setSynth, setParam, setSample, setMeasureTime, setResetAfterMeasure, updateSamples, SynthType, Param } from '../../synthesis/synthesisSlice';
 import { scaleParamValue } from '../../synthesis/mapping';
+import { synthesisParams } from '../../synthesis/params';
 import { noteOn, noteOff, allNotesOff } from '../../performance/actions';
 import { usePerformanceInput } from '../../performance/usePerformanceInput';
 import { decodeProject, encodeProject, Project, storageKey } from '../../project/project';
@@ -179,8 +180,9 @@ export default function Workbench() {
         type="range" min="0" max="1" step="0.001" value={param.values[endpoint]}
         aria-label={`${param.type}${suffix}`} onChange={event => dispatch(setParam({ id: param.id, valuesI: endpoint, value: Number(event.target.value) }))} />;
     const params = [...synthesis.params.xParams, ...synthesis.params.yParams, ...synthesis.params.zParams];
+    const primaryParamIds = ['n', ...synthesisParams[synthesis.synth].slice(0, 2).map(param => param.id), 'pan', 'reverb'];
     const patchRows = (compact: boolean) => <div className={`route-table ${compact ? 'compact' : ''}`}>
-        {(compact ? params.filter(param => ['n', 'modi', 'harm', 'pan', 'reverb'].includes(param.id)) : params).map(param => {
+        {(compact ? params.filter(param => primaryParamIds.includes(param.id)) : params).map(param => {
             const route = routes.find(item => item.param === param.id && program.qubits.some(q => q.id === item.qubit));
             return <div className="route-row" key={param.id}>
                 <label>{param.type}<output>{values[param.id]}</output></label>

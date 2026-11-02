@@ -37,6 +37,15 @@ async function main() {
         const access = { inputs: new Map([[port.id, port]]), outputs: new Map(), sysexEnabled: false, onstatechange: null };
         Object.defineProperty(navigator, 'requestMIDIAccess', { configurable: true, value: async () => access });
         window.__midi = data => port.onmidimessage?.({ data: new Uint8Array(data), timeStamp: performance.now() });
+        const other = { ...port, id: 'qa-other', name: 'Other MIDI', onmidimessage: null, onstatechange: null };
+        window.__hotplug = async (connected, current = false) => {
+            const changed = current ? port : other;
+            changed.state = connected ? 'connected' : 'disconnected';
+            changed.connection = connected ? 'closed' : 'pending';
+            if (connected) access.inputs.set(changed.id, changed);
+            else access.inputs.delete(changed.id);
+            await access.onstatechange?.({ port: changed });
+        };
     });
     if (process.env.QA_FONT) await page.route('**/__qa-font', route => route.fulfill({
         contentType: 'font/ttf', body: fs.readFileSync(process.env.QA_FONT),
@@ -141,8 +150,68 @@ async function main() {
         await page.waitForFunction(() => document.querySelector('[data-midi-note="60"]').getAttribute('aria-pressed') === 'true');
         checks.midiHoldPeak = await peak();
         assert.ok(checks.midiHoldPeak > 0.001);
+        await page.evaluate(() => window.__hotplug(true));
+        await page.waitForFunction(() => !!document.querySelector('[aria-label="MIDI 输入"] option[value="qa-other"]'));
+        assert.equal(await page.getByLabel('MIDI 输入', { exact: true }).inputValue(), 'qa-midi');
+        assert.equal(await page.locator('.piano-key.held').count(), 1, 'Unrelated device connection interrupts the note');
+        checks.unrelatedMidiConnectPeak = await peak();
+        assert.ok(checks.unrelatedMidiConnectPeak > 0.001);
+        await page.evaluate(() => window.__hotplug(false));
+        await page.waitForFunction(() => !document.querySelector('[aria-label="MIDI 输入"] option[value="qa-other"]'));
+        assert.equal(await page.getByRole('button', { name: '持续音', exact: true }).getAttribute('aria-pressed'), 'true');
+        assert.equal(await page.locator('.piano-key.held').count(), 1, 'Unrelated device disconnection interrupts the note');
+        checks.unrelatedMidiDisconnectPeak = await peak();
+        assert.ok(checks.unrelatedMidiDisconnectPeak > 0.001);
+        await page.evaluate(() => window.__hotplug(false, true));
+        await page.waitForFunction(() => document.querySelector('[aria-label="MIDI 输入"]').value === '');
+        assert.equal(await page.locator('.piano-key.held').count(), 0);
+        checks.selectedMidiDisconnectPeak = await peak();
+        assert.ok(checks.selectedMidiDisconnectPeak < 0.001, 'Disconnected selected device leaves a stuck note');
+        await page.evaluate(() => window.__hotplug(true, true));
+        await page.waitForFunction(() => document.querySelector('[aria-label="MIDI 输入"]').value === 'qa-midi');
+        await page.evaluate(() => { window.__midi([0x90, 60, 100]); });
+        checks.reconnectedMidiPeak = await peak();
+        assert.ok(checks.reconnectedMidiPeak > 0.001);
         await page.getByLabel('全部停音', { exact: true }).click();
 
+        await page.getByRole('button', { name: '减法', exact: true }).click();
+        assert.equal(await page.getByLabel('深度来源', { exact: true }).count(), 1);
+        assert.equal(await page.getByLabel('速率来源', { exact: true }).count(), 1);
+        await page.getByRole('button', { name: '颗粒', exact: true }).click();
+        assert.equal(await page.getByLabel('大小来源', { exact: true }).count(), 1);
+        assert.equal(await page.getByLabel('速率来源', { exact: true }).count(), 1);
+        await page.getByRole('button', { name: 'FM', exact: true }).click();
+        assert.equal(await page.getByLabel('调制来源', { exact: true }).count(), 1);
+        await page.getByRole('button', { name: '连线', exact: true }).click();
+        await range('增益范围 A', 0);
+        await range('增益范围 B', 0);
+        await range('声像范围 A', 0.1);
+        await range('声像范围 B', 0.1);
+        await page.getByRole('button', { name: '持续音', exact: true }).click();
+        await page.getByRole('button', { name: 'C3', exact: true }).click();
+        for (const name of ['减法', 'FM']) {
+            await page.getByRole('button', { name, exact: true }).click();
+            assert.equal(await page.getByLabel('增益范围 A', { exact: true }).inputValue(), '0');
+            assert.equal(await page.getByLabel('增益范围 B', { exact: true }).inputValue(), '0');
+            assert.equal(await page.getByLabel('声像范围 A', { exact: true }).inputValue(), '0.1');
+            assert.equal(await page.locator('.piano-key.held').count(), 1, 'Engine switch loses the held note');
+            const value = await peak();
+            checks[`muted${name}Peak`] = value;
+            assert.ok(value < 0.001, `Switching to ${name} unmutes the held note`);
+        }
+        await page.getByLabel('保存工程', { exact: true }).click();
+        await page.reload();
+        await page.locator('.bloch-stage').waitFor();
+        await font();
+        await page.getByRole('button', { name: '连线', exact: true }).click();
+        assert.equal(await page.getByLabel('增益范围 A', { exact: true }).inputValue(), '0', 'Muted gain is lost after reload');
+        assert.equal(await page.getByLabel('声像范围 A', { exact: true }).inputValue(), '0.1');
+        checks.commonParametersPersisted = true;
+        await range('增益范围 A', 0.75);
+        await range('增益范围 B', 1);
+        await range('声像范围 A', 0.5);
+        await range('声像范围 B', 0.5);
+        await page.getByRole('button', { name: '量子位', exact: true }).click();
         await page.getByLabel('复位旋转', { exact: true }).click();
         await range('q0 theta', 120);
         assert.ok((await vector()).z < -0.49);

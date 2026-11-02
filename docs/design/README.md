@@ -28,6 +28,8 @@
 - `workbench-mobile.png`：320 像素宽度，六位电路与 Bell 局部混合态。
 - `classic-desktop.png`：经典视图的 A/B 参数、球体与固定设置面板。
 - `classic-mobile.png`：经典视图在 320 像素宽度下的可滚动布局。
+- `subtractive-desktop.png`：减法音源的速率/深度快捷连线及振幅包络。
+- `granular-desktop.png`：颗粒音源的速率/大小快捷连线。
 
 实际实现使用中性灰控制面、深色状态显示区和连续的键盘/包络区域。
 网格和彩色大圆随轨迹球连续旋转；固定基态标签表示测量参考系，

@@ -76,25 +76,85 @@ test('refreshes devices attached after startup and preserves a valid selection',
   expect(store.getState().midi.activeInputID).toBe('');
 });
 
-test('same ID reconnection changes revision even when the selected ID is unchanged', async () => {
+test('unrelated hotplug and repeated refresh preserve the selected connection revision', async () => {
   const store = makeStore();
-  midi.inputs = [input('a'), input('b')];
+  const a = input('a');
+  const b = input('b');
+  midi.inputs = [a];
   mount(store);
   await flush();
   const revision = store.getState().midi.connectionRevision!;
-  ports('disconnected', [input('b')]);
-  ports('connected', [input('b'), input('a')]);
+  ports('connected', [a, b]);
+  expect(store.getState().midi.inputs).toEqual([a, b]);
+  expect(store.getState().midi.connectionRevision).toBe(revision);
+  ports('disconnected', [a]);
+  expect(store.getState().midi.inputs).toEqual([a]);
+  expect(store.getState().midi.activeInputID).toBe('a');
+  expect(store.getState().midi.connectionRevision).toBe(revision);
+  await store.dispatch(enableMidi() as any);
+  store.dispatch(setActiveInput('a'));
+  expect(store.getState().midi.connectionRevision).toBe(revision);
+});
+
+test('same ID replacement and actual disconnection change revision', async () => {
+  const store = makeStore();
+  const a = input('a');
+  const b = input('b');
+  midi.inputs = [a, b];
+  mount(store);
+  await flush();
+  const revision = store.getState().midi.connectionRevision!;
+  ports('disconnected', [b]);
   expect(store.getState().midi.activeInputID).toBe('b');
-  expect(store.getState().midi.connectionRevision).toBe(revision + 2);
+  expect(store.getState().midi.connectionRevision).toBe(revision + 1);
+  ports('connected', [b, a]);
+  expect(store.getState().midi.activeInputID).toBe('b');
+  expect(store.getState().midi.connectionRevision).toBe(revision + 1);
   // Some hosts report a replacement Input object under the same ID directly.
   const selected = store.getState().midi.activeInputID;
   ports('connected', [input('b'), input('a')]);
   expect(store.getState().midi.activeInputID).toBe(selected);
-  expect(store.getState().midi.connectionRevision).toBe(revision + 3);
+  expect(store.getState().midi.connectionRevision).toBe(revision + 2);
   ports('disconnected', []);
+  expect(store.getState().midi.activeInputID).toBe('');
+  expect(store.getState().midi.connectionRevision).toBe(revision + 3);
   ports('connected', [input('b')]);
   expect(store.getState().midi.activeInputID).toBe(selected);
-  expect(store.getState().midi.connectionRevision).toBe(revision + 5);
+  expect(store.getState().midi.connectionRevision).toBe(revision + 4);
+});
+
+test('changing selection increments revision once without rebinding on unrelated hotplug', async () => {
+  const store = makeStore();
+  const a = input('a');
+  const b = input('b');
+  midi.inputs = [a, b];
+  mount(store);
+  await flush();
+  const revision = store.getState().midi.connectionRevision!;
+  store.dispatch(setActiveInput('b'));
+  expect(store.getState().midi.connectionRevision).toBe(revision + 1);
+  ports('connected', [a, b, input('c')]);
+  expect(store.getState().midi.activeInputID).toBe('b');
+  expect(store.getState().midi.connectionRevision).toBe(revision + 1);
+});
+
+test('current input port events rebind even when its ID and object are reused', async () => {
+  const store = makeStore();
+  const a = { ...input('a'), type: 'input', state: 'connected' };
+  midi.inputs = [a];
+  mount(store);
+  await flush();
+  let revision = store.getState().midi.connectionRevision!;
+  midi.emit('connected', { port: { id: 'a', type: 'output' } });
+  expect(store.getState().midi.connectionRevision).toBe(revision);
+  a.state = 'disconnected';
+  midi.emit('disconnected', { port: a });
+  expect(store.getState().midi.connectionRevision).toBe(++revision);
+  a.state = 'connected';
+  midi.emit('connected', { port: a });
+  expect(store.getState().midi.connectionRevision).toBe(++revision);
+  ports('connected', [a]);
+  expect(store.getState().midi.connectionRevision).toBe(revision);
 });
 
 test('repeated mounts share initialization and remove only owned listeners', async () => {
@@ -154,7 +214,7 @@ test('pending unmount/remount keeps only the new owner active', async () => {
   finish();
   await flush();
   expect(midi.enable).toHaveBeenCalledTimes(1);
-  expect(store.getState().midi.connectionRevision).toBe(1);
+  expect(store.getState().midi.connectionRevision).toBe(0);
   expect(midi.listenerCount('connected')).toBe(1);
 });
 
@@ -178,7 +238,7 @@ test('legacy thunk still initializes and retains a valid chosen input', async ()
   await store.dispatch(enableMidi() as any);
   expect(store.getState().midi.activeInputID).toBe('b');
   expect(store.getState().midi.isEnabled).toBe(true);
-  expect(getMidiConnectionRevision(store.getState() as any)).toBe(1);
+  expect(getMidiConnectionRevision(store.getState() as any)).toBe(2);
 });
 
 test('enable failure clears stale devices and selection', async () => {
@@ -333,7 +393,7 @@ test('pending retry remount installs listeners only for the new mounted owner', 
   finish();
   await retry;
   await flush();
-  expect(store.getState().midi.connectionRevision).toBe(revision + 1);
+  expect(store.getState().midi.connectionRevision).toBe(revision);
   expect(midi.listenerCount('connected')).toBe(1);
   ports('connected', [input('new-owner')]);
   expect(store.getState().midi.activeInputID).toBe('new-owner');

@@ -31,6 +31,10 @@ provide concise labels, values, errors and state indicators.
   visible for mixed local states.
 - Source selectors route reduced-state coordinates and probabilities to two
   parameter endpoints. Show the current mapped value beside each route.
+- The compact parameter area follows the selected sound engine. Keep pitch,
+  its first two synthesis controls, pan and reverb within the state view.
+  Switching engines preserves shared values and any legacy axis grouping.
+- Hover must preserve selected sound-engine, navigation and hold-button colors.
 - All visible instruments and commands must operate. Do not show unavailable
   sampler, wavetable or network backends as active controls.
 - At narrow widths use stacked sections and a horizontally scrollable keyboard.

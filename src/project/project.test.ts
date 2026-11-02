@@ -1,4 +1,4 @@
-import reducer, { setSynth, toggleSelectedParam, moveSelectedParams } from '../synthesis/synthesisSlice';
+import reducer, { setSynth, setParam, toggleSelectedParam, moveSelectedParams } from '../synthesis/synthesisSlice';
 import { decodeProject, encodeProject } from './project';
 import { QuantumProgram } from '../quantum/model';
 
@@ -40,6 +40,16 @@ test('round trips parameters moved between legacy axis groups', () => {
     expect(restored.synthesis.params.xParams.some(param => param.id === 'n')).toBe(false);
     expect(restored.synthesis.params.yParams.find(param => param.id === 'n')?.values)
         .toEqual(moved.params.yParams.find(param => param.id === 'n')?.values);
+});
+test('engine switching keeps common edits and grouping in the saved project', () => {
+    let changed = reducer(state, setParam({ id: 'amp', valuesI: 0, value: 0 }));
+    changed = reducer(changed, setParam({ id: 'amp', valuesI: 1, value: 0 }));
+    changed = reducer(changed, toggleSelectedParam('amp'));
+    changed = reducer(changed, moveSelectedParams('yParams'));
+    changed = reducer(changed, setSynth('subtractive'));
+    const restored = decodeProject(encodeProject('静音工程', program, [], changed));
+    expect(restored.synthesis.params.yParams.find(param => param.id === 'amp')?.values).toEqual([0, 0]);
+    expect(restored.synthesis.params.xParams.some(param => param.id === 'amp')).toBe(false);
 });
 test('new rotations and reset settings round trip while older projects retain defaults', () => {
     const rotated = { ...program, qubits: [{ ...program.qubits[0], rotation: [0, 1, 0, 0] as [number, number, number, number] }] };

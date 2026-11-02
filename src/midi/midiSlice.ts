@@ -1,6 +1,6 @@
 import { createSlice, Dispatch, PayloadAction } from '@reduxjs/toolkit';
 import type { RootState, AppThunk } from '../app/store';
-import { WebMidi } from 'webmidi';
+import { Input, PortEvent, WebMidi } from 'webmidi';
 
 export interface MidiInput {
   id: string;
@@ -36,13 +36,18 @@ export const midiSlice = createSlice({
       state.inputs = action.payload;
     },
     setActiveInput: (state, action: PayloadAction<string>) => {
+      if (state.activeInputID !== action.payload) {
+        state.connectionRevision = (state.connectionRevision || 0) + 1;
+      }
       state.activeInputID = action.payload;
     },
     refreshMidiConnection: (state, action: PayloadAction<{
       isEnabled: boolean;
       inputs: MidiInput[];
+      rebind: boolean;
       error?: MidiState['error'];
     }>) => {
+      const previousID = state.activeInputID;
       state.isEnabled = action.payload.isEnabled;
       state.inputs = action.payload.inputs;
       state.error = action.payload.error || null;
@@ -50,7 +55,9 @@ export const midiSlice = createSlice({
         const preferred = state.inputs.find(input => input.name === 'from Max 1');
         state.activeInputID = preferred?.id || state.inputs[0]?.id || '';
       }
-      state.connectionRevision = (state.connectionRevision || 0) + 1;
+      if (state.activeInputID !== previousID || action.payload.rebind) {
+        state.connectionRevision = (state.connectionRevision || 0) + 1;
+      }
     },
   },
 });
@@ -77,13 +84,27 @@ async function ensureMidiEnabled() {
   }
 }
 
+// Keep native objects outside Redux and isolate snapshots between stores.
+const inputSnapshots = new WeakMap<Dispatch, Map<string, { input: Input; state: string }>>();
+
 function refreshMidi(dispatch: Dispatch, isEnabled = WebMidi.enabled,
-  error: MidiState['error'] = null) {
-  dispatch(midiSlice.actions.refreshMidiConnection({
-    isEnabled,
-    inputs: isEnabled ? WebMidi.inputs.map(({ id, name }) => ({ id, name })) : [],
-    error,
-  }));
+  error: MidiState['error'] = null, event?: PortEvent) {
+  (dispatch as Dispatch & ((thunk: AppThunk) => void))((owner, getState) => {
+    const inputs = isEnabled ? WebMidi.inputs : [];
+    const id = getState().midi.activeInputID;
+    const input = inputs.find(input => input.id === id);
+    const previous = inputSnapshots.get(owner)?.get(id);
+    const rebind = input !== previous?.input || input?.state !== previous?.state ||
+      (event?.port?.type === 'input' && event.port.id === id);
+    inputSnapshots.set(owner, new Map(inputs.map(input =>
+      [input.id, { input, state: input.state }])));
+    owner(midiSlice.actions.refreshMidiConnection({
+      isEnabled,
+      inputs: inputs.map(({ id, name }) => ({ id, name })),
+      rebind,
+      error,
+    }));
+  });
 }
 
 const supportsMidi = () =>
@@ -127,8 +148,8 @@ export function connectMidi(dispatch: Dispatch): () => void {
     let disposed = false;
     let listening = false;
     let pending: Promise<void> | null = null;
-    const refresh = () => {
-      if (!disposed) refreshMidi(dispatch);
+    const refresh = (event?: PortEvent) => {
+      if (!disposed) refreshMidi(dispatch, WebMidi.enabled, null, event);
     };
     const current = {
       users: 0,

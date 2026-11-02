@@ -96,10 +96,12 @@ export const synthesisSlice = createSlice({
     reducers: {
         setSynth: (state, action: PayloadAction<SynthType>) => {
             if (!synthTypes.includes(action.payload) || action.payload === state.synth) return;
+            const previousIds = synthesisParams[state.synth].map(param => param.id);
+            for (const group of ['xParams', 'yParams', 'zParams']) {
+                state.params[group] = state.params[group].filter(param => !previousIds.includes(param.id));
+            }
+            state.params.yParams.push(...synthesisParams[action.payload]);
             state.synth = action.payload;
-            state.params.xParams = genericParams;
-            state.params.yParams = synthesisParams[action.payload];
-            state.params.zParams = effectParams;
         },
         setParam: (state, action: PayloadAction<{id: string, valuesI: number, value: number}>) => {
             const { id, valuesI, value } = action.payload;

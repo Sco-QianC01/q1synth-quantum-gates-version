@@ -124,6 +124,22 @@ test('selecting the current engine preserves edited parameters and sounding voic
     expect(sound.mutate).not.toHaveBeenCalled();
 });
 
+test('switching engines keeps muted gain and edited effects in the audio command', () => {
+    const store = makeStore();
+    store.dispatch(setParam({ id: 'amp', valuesI: 0, value: 0 }));
+    store.dispatch(setParam({ id: 'amp', valuesI: 1, value: 0 }));
+    store.dispatch(setParam({ id: 'pan', valuesI: 0, value: 0.1 }));
+    store.dispatch(setParam({ id: 'pan', valuesI: 1, value: 0.1 }));
+    store.dispatch(noteOn({ id: 'held-key', note: 60, velocity: 0.7 }));
+    jest.clearAllMocks();
+    for (const synth of ['granular', 'subtractive', 'fm'] as const) {
+        store.dispatch(setSynth(synth));
+        expect(sound.setType).toHaveBeenLastCalledWith(synth, expect.objectContaining({ amp: 0, pan: -0.8 }));
+    }
+    expect(sound.allNotesOff).not.toHaveBeenCalled();
+    expect(sound.noteOff).not.toHaveBeenCalled();
+});
+
 test('sample failures are reflected in state and can be cleared', () => {
     const store = makeStore();
     const register = sound.setSampleErrorHandler as jest.Mock;

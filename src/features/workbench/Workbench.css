@@ -2,7 +2,7 @@
 .workbench * { box-sizing: border-box; }
 .workbench button, .workbench input, .workbench select { font: inherit; color: inherit; }
 .workbench button { min-height: 34px; min-width: 34px; padding: 6px 10px; border: 1px solid transparent; border-radius: 4px; background: transparent; cursor: pointer; white-space: nowrap; }
-.workbench button:hover:not(:disabled) { background: #686868; }
+.workbench button:hover:not(:disabled):not([aria-pressed="true"]) { background: #686868; }
 .workbench button:disabled { opacity: .3; cursor: default; }
 .workbench button:focus-visible, .workbench input:focus-visible, .workbench select:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
 .workbench button[aria-pressed="true"] { color: #292929; background: #eeeae1; border-color: #eeeae1; }
