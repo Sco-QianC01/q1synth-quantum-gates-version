@@ -67,6 +67,24 @@ async function main() {
         });
         assert.ok(checks.canvas.colored > 100);
         await page.screenshot({ path: path.join(directory, 'desktop.png') });
+        checks.performanceEnvelopes = await page.locator('.performance-envelopes input').count();
+        assert.equal(checks.performanceEnvelopes, 8);
+        const attack = page.getByLabel('起音振幅包络', { exact: true });
+        const beforeAttack = Number(await attack.inputValue());
+        await attack.press('ArrowRight');
+        assert.ok(Number(await attack.inputValue()) > beforeAttack, 'Performance envelope must update');
+        await attack.press('ArrowLeft');
+        for (const [width, height] of [[1366, 768], [1920, 1080]]) {
+            await page.setViewportSize({ width, height });
+            const stateView = await page.locator('.state-view').boundingBox();
+            const performance = await page.locator('.performance').boundingBox();
+            const keys = await page.locator('.piano').boundingBox();
+            assert.ok(stateView.y + stateView.height <= performance.y, 'Performance panel clips the sphere');
+            assert.ok(keys.y + keys.height <= height, 'Keyboard is outside the viewport');
+            assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+            await page.screenshot({ path: path.join(directory, `desktop-${width}.png`) });
+        }
+        await page.setViewportSize({ width: 1440, height: 1000 });
         const sphereBefore = await page.getByRole('img').getAttribute('aria-label');
         const box = await page.locator('.bloch-stage').boundingBox();
         await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -81,6 +99,7 @@ async function main() {
         assert.equal(await page.locator('.piano-key.held').count(), 3);
         checks.fmPeak = await peak();
         assert.ok(checks.fmPeak > 0.001, 'FM is silent');
+        await page.screenshot({ path: path.join(directory, 'desktop-playing.png') });
         await page.keyboard.up('x');
         assert.equal(await page.locator('.piano-key.held').count(), 2);
         await page.keyboard.up('z');
@@ -205,6 +224,10 @@ async function main() {
         checks.errors = errors;
         fs.writeFileSync(path.join(directory, 'checks.json'), JSON.stringify(checks, null, 2));
         console.log(JSON.stringify(checks, null, 2));
+    } catch (error) {
+        console.error('Browser page errors:', errors);
+        await page.screenshot({ path: path.join(directory, 'failure.png') }).catch(() => {});
+        throw error;
     } finally { await browser.close(); }
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

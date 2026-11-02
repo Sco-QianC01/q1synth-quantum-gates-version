@@ -3,9 +3,17 @@
 The primary surface is an instrument. Keep the existing Chinese terminology and
 provide concise labels, values, errors and state indicators.
 
-- Charcoal surfaces, neutral dividers, off-white type, teal and coral accents.
+- Neutral grey control surfaces, a charcoal state display, off-white type,
+  and coral, teal and magenta coordinate accents.
 - Contiguous work areas: preparation, circuit, routing, performance.
 - A visible keyboard and stop control remain accessible in every workbench view.
+- On desktop, amplitude and modulation envelopes sit directly below the keys.
+  On narrow screens their full controls remain in the sound view.
+- Keep probability readouts with preparation instead of reserving an empty
+  full-height column. The state display fits above the performance panel;
+  the parameter column scrolls independently when vertical space is limited.
+- Draw smooth latitude and longitude lines, colored coordinate planes and the
+  actual state vector. Basis labels follow the camera projection.
 - Six-qubit output comes from one state vector. Bloch vector length remains
   visible for mixed local states.
 - Source selectors route reduced-state coordinates and probabilities to two

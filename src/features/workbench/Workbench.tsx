@@ -189,7 +189,7 @@ export default function Workbench() {
                         <button key={synth} aria-pressed={synthesis.synth === synth} onClick={() => dispatch(setSynth(synth))}>{synthLabels[synth]}</button>)}</div>
                     <span className="runtime-status"><i className={audioReady ? 'on' : ''} />{audioReady ? '音频已启动' : '音频待机'}<span>{program.qubits.length} QUBITS</span></span>
                 </div>
-                <div className="wb-content">
+                <div className={`wb-content wb-content--${tab}`}>
                     <div className="qubit-strip">
                         {program.qubits.map((qubit, i) => <button key={qubit.id} aria-pressed={active.id === qubit.id} onClick={() => setSelected(qubit.id)}>
                             q{i}<span>{(output.marginalProbabilities[i] * 100).toFixed(0)}%</span>
@@ -208,6 +208,11 @@ export default function Workbench() {
                                 <output>{(active[axis] * 180 / Math.PI).toFixed(0)}°</output>
                             </label>)}
                             <h2>参数连线</h2>{patchRows(true)}
+                            <aside className="state-readout"><h2>联合概率</h2><div className="probability-list">
+                                {output.probabilities.map((probability, i) => probability > 0.000001 && <div key={i}>
+                                    <code>|{i.toString(2).padStart(program.qubits.length, '0')}⟩</code><meter min="0" max="1" value={probability} /><span>{(probability * 100).toFixed(1)}%</span>
+                                </div>)}
+                            </div>{program.qubits.length > 1 && <span className="basis-order">q{program.qubits.length - 1} … q0</span>}</aside>
                         </section>
                         <section className="state-view">
                             <header><h2>q{index}</h2><span>{quantum.measurement ? '测量态' : '电路输出'}</span></header>
@@ -219,11 +224,6 @@ export default function Workbench() {
                             <div className="vector-values">{(['x', 'y', 'z', 'radius'] as const).map(axis =>
                                 <span key={axis}><b>{axis === 'radius' ? 'r' : axis}</b>{vector[axis].toFixed(3)}</span>)}</div>
                         </section>
-                        <aside className="state-readout"><h2>联合概率</h2><div className="probability-list">
-                            {output.probabilities.map((probability, i) => probability > 0.000001 && <div key={i}>
-                                <code>|{i.toString(2).padStart(program.qubits.length, '0')}⟩</code><meter min="0" max="1" value={probability} /><span>{(probability * 100).toFixed(1)}%</span>
-                            </div>)}
-                        </div><span className="basis-order">q{program.qubits.length - 1} … q0</span></aside>
                     </div>}
                     {tab === 'circuit' && <section className="circuit-view">
                         <header><h2>电路编排</h2><span>{program.gates.length} / 128</span></header>
@@ -281,6 +281,7 @@ export default function Workbench() {
                         <label className="master-volume">音量{paramSlider(synthesis.params.globalParams[0], 0)}</label>
                     </div>
                     <div className="performance-bottom">
+                        <div className="performance-instrument">
                         <div className="keyboard-scroll"><div className="piano" aria-label="屏幕键盘">
                             {Array.from({ length: 25 }, (_, offset) => {
                                 const note = baseNote + offset;
@@ -311,6 +312,11 @@ export default function Workbench() {
                                 </button>;
                             })}
                         </div></div>
+                        {tab !== 'sound' && <div className="performance-envelopes">
+                            {envelope('envParams', '振幅包络')}
+                            {synthesis.synth === 'fm' && envelope('modEnvParams', '调制包络')}
+                        </div>}
+                        </div>
                         <div className="measure-controls">
                             <label>过渡<input aria-label="测量过渡秒数" type="number" min="0.01" max="30" step="0.1" value={synthesis.measureTime}
                                 onChange={event => { const value = Number(event.target.value); if (value >= 0.01 && value <= 30) dispatch(setMeasureTime(value)); }} />s</label>
