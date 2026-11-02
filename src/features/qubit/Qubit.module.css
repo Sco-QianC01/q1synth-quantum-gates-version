@@ -1,34 +1,47 @@
 .wrapper {
     position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: 100%;
+    min-width: 0;
 }
 
 .container {
     display: flex;
     justify-content: center;
     align-items: center;
-    padding: 2em;
+    padding: 28px 24px;
     position: relative;
     margin: 0 auto;
     user-select: none;
+    max-width: 100%;
+    box-sizing: border-box;
+    background: #3b3b3b;
 }
 
 .label {
     position: absolute;
     cursor: pointer;
-    z-index: 100;
+    z-index: 1;
+    font: 12px/1.5 "Source Code Pro", monospace;
+    color: #bfcac2;
+    border: 0;
+    padding: 0;
+    background: transparent;
 }
 
-.label0 { top: 0 }
-.label1 { bottom: 0 }
+.label0 { top: 5px }
+.label1 { bottom: 5px }
 
 .labelplus, .labeli { top: 60% }
 .labelminus, .labelminusi { bottom: 57.5%; transform: scale(0.75) }
 
-.labelminus { right: 1em }
-.labelminusi { left: 0.5em }
+.labelminus { right: 4px }
+.labelminusi { left: 4px }
 
-.labelplus { left: -1em }
-.labeli { right: -1em }
+.labelplus { left: 4px }
+.labeli { right: 4px }
 
 @media (max-width: 786px) {
     .wrapper {
@@ -37,7 +50,5 @@
         align-items: center;
     }
 
-    .container { padding: 2em 1em }
-    .labelplus, .labelminusi { left: 0 }
-    .labeli, .labelminus { right: 0 }
+    .container { padding: 28px 24px; }
 }

@@ -1,48 +1,38 @@
 .sliders {
     width: 100%;
-    margin-bottom: 1.25em;
+    margin-bottom: 20px;
 }
 
 .container {
     width: 100%;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    position: relative;
+    margin-bottom: 9px;
 }
-.slider {
-    width: 80%;
-}
-.h2 {
-    cursor: pointer;
-}
+.slider { width: 100%; }
+.h2 { margin: 0 0 10px; font-size: 12px; font-weight: 500; color: #66cbb8; }
+.caption { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.caption output { color: #bdc6c0; font-size: 11px; font-variant-numeric: tabular-nums; }
 .label {
-    width: 20%;
-    color: #FFF;
-    font-size: 0.65em;
-    position: relative;
-    right: -2em;
+    color: inherit;
+    font-size: 11px;
+}
+.caption button, .h2 button {
+    background: transparent;
+    color: inherit;
+    border: 0;
+    border-radius: 0;
+    min-height: 0;
+    padding: 0;
+    font: inherit;
     cursor: pointer;
 }
-.labelInvert {
-    text-align: right;
-    left: -2em;
-    order: -1;
-}
-.labelSelected {
-    background-color: blue;
-}
-.textRight {
-    text-align: right;
-}
-
-@media (max-width: 1400px) {
-    .slider { width: 70%;}
-    .label { width: 30%;}
-}
-
-.title {
-    margin-top: 1em;
-    margin-bottom: 0;
-    font-weight: bold;
+.caption .labelSelected { color: #66cbb8; text-decoration: underline; text-underline-offset: 3px; }
+.sliders :global(.rc-slider-rail) { height: 2px; margin-top: 1px; background: #323532; }
+.sliders :global(.rc-slider-track) { height: 2px; margin-top: 1px; background: #9fa8a1; }
+.sliders :global(.rc-slider-handle) {
+    width: 7px;
+    height: 15px;
+    margin-top: -6px;
+    border: 0;
+    border-radius: 1px;
+    background: #eeece5;
 }

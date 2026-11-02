@@ -35,7 +35,7 @@ const sketch: Sketch = p => {
     
     p.draw = () => {
         p.angleMode(p.DEGREES)
-        p.background('#323232');
+        p.background('#3b3b3b');
         
         p.rotateX(-10)
         p.noStroke()
@@ -44,17 +44,17 @@ const sketch: Sketch = p => {
         p.push()
         p.rotateY(-45)
         p.rotateX(90)
-        p.cylinder(2, 2 * radius) // x axis
+        p.cylinder(0.6, 2 * radius) // x axis
         p.pop()
 
         p.push()
         p.rotateY(45)
         p.rotateX(90)
-        p.cylinder(2, 2 * radius) // y axis
+        p.cylinder(0.6, 2 * radius) // y axis
         p.pop()
 
         p.push()
-        p.cylinder(2, 2 * radius) // z axis
+        p.cylinder(0.6, 2 * radius) // z axis
         p.pop()
         
         p.rotateY(45)
@@ -77,10 +77,10 @@ const sketch: Sketch = p => {
         p.applyMatrix(cos_z, 0.0, sin_z, 0.0, 0.0, 1.0, 0.0, 0.0, -sin_z, 0.0, cos_z, 0.0, 0.0, 0.0, 0.0, 1.0);
 
         p.noFill()
-        p.stroke('rgba(255,255,255,0.1)')
+        p.stroke('rgba(203,213,205,0.18)')
         p.sphere(radius, 20, 20);
         p.translate(0, -radius - 2.5);
-        p.stroke('red')
+        p.stroke('#66cbb8')
         p.sphere(4);
     }
 }
@@ -97,6 +97,7 @@ export function Qubit({size = 350} : QubitProps) {
 
     const [isClicked, setIsClicked] = useState(false)
     const [screenWidth, setScreenWidth] = useState(window.innerWidth)
+    const [availableSize, setAvailableSize] = useState(size)
 
     useEffect(() => {
         const handleResize = () => setScreenWidth(window.innerWidth)
@@ -105,6 +106,16 @@ export function Qubit({size = 350} : QubitProps) {
     }, [])
 
     const qubitRef = useRef<null | HTMLDivElement>(null)
+    useEffect(() => {
+        const element = qubitRef.current?.parentElement
+        const Observer = (window as any).ResizeObserver
+        if (!element || !Observer) return
+        const resize = () => setAvailableSize(Math.max(1, element.clientWidth - 48))
+        const observer = new Observer(resize)
+        observer.observe(element)
+        resize()
+        return () => observer.disconnect()
+    }, [size])
 
     const states = [
         {id: '0', label: '0', qubit: {x: 0, y: 0, z: 0}},
@@ -162,20 +173,21 @@ export function Qubit({size = 350} : QubitProps) {
                 }}
             >
                 {states.map(({id, label, qubit}) => (
-                    <span
+                    <button
+                        type="button"
                         key={id}
                         className={`${styles.label} ${styles['label' + id]}`}
                         onClick={e => handleStateClick(e, qubit)}
                     >
                         {`|${label}⟩`}
-                    </span>
+                    </button>
                 ))}
                 <ReactP5Wrapper
                     sketch={sketch}
                     x={x * -180}
                     y={y * 180}
                     z={z * 180}
-                    size={screenWidth < 450 ? Math.max(1, screenWidth - 100) : size}
+                    size={Math.max(1, Math.min(size, availableSize, screenWidth < 450 ? screenWidth - 100 : size))}
                 />
             </div>
             <DataStream />

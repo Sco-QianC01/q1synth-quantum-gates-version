@@ -61,7 +61,7 @@ export function Presets() {
     }, [midiIsEnabled, midiInput, midiConnectionRevision, disabled, handleLoad])
 
     return (
-        <div className={styles.container}>
+        <div className={styles.container} role="group" aria-label="预设">
             <h2>预设</h2>
             <div className={styles.buttons}>
                 {Array.from(Array(8)).map((_, i) => (

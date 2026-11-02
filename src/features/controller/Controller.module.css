@@ -1,50 +1,65 @@
 .container {
-    padding: 0 0 4em 0;
-    display: flex;
-    justify-content: center;
+    display: grid;
+    grid-template-columns: minmax(140px, 180px) minmax(0, 1fr) minmax(140px, 180px);
+    align-items: start;
+    gap: 24px;
+    width: 100%;
+    margin: auto 0;
 }
 
 .buttons {
-    min-width: 15em;
-    margin: 0 auto;
     display: flex;
+    align-items: center;
     justify-content: center;
-    position: relative;
+    gap: 10px;
+    margin-top: 24px;
 }
+.buttons button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    height: 40px;
+    min-width: 110px;
+    padding: 0 16px;
+    color: #252725;
+    background: #eeece5;
+    border: 1px solid #eeece5;
+    border-radius: 3px;
+    cursor: pointer;
+}
+.buttons button[aria-pressed="true"] { background: #66cbb8; border-color: #66cbb8; }
+.buttons .panic { min-width: 40px; padding: 0; color: #ff9285; background: transparent; border-color: #747671; }
 
 .error {
-    color: #ffd59b;
-    margin: 1em 0 0;
+    color: #ffba9b;
+    margin: 16px 0 0;
     text-align: center;
 }
 
-@media (max-width: 600px) {
-    .buttons { width: 100% }
+.single { grid-template-columns: minmax(0, 1fr); }
+.sliders { min-width: 0; }
+.sliders > header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 0 10px;
+    margin-bottom: 16px;
+    border-bottom: 1px solid #70716e;
 }
-
-.sliders {
+.sliders h2 { font-size: 12px; font-weight: 500; margin: 0; }
+.sliders > header > span { color: #aeb3ad; font-size: 11px; }
+.qubit {
+    min-width: 0;
     display: flex;
     flex-direction: column;
-    justify-content: center;
     align-items: center;
 }
-
-.sliders {
-    flex-basis: 20%;
-}
-.qubit {
-    flex-basis: 60%;
-    position: relative;
-    display: flex;
-    justify-content: center;
-}
-
-.qubitFW {
-    flex-basis: 100%;
-}
-
-@media (max-width: 1100px) {
-    .sliders {
-        display: none;
-    }
+.qubitFW { grid-column: 1 / -1; }
+@media (max-width: 600px) {
+    .container { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 28px 20px; }
+    .single { grid-template-columns: minmax(0, 1fr); }
+    .qubit { grid-row: 1; grid-column: 1 / -1; }
+    .buttons { gap: 8px; margin-top: 20px; }
+    .buttons button { min-width: 96px; padding: 0 12px; }
 }

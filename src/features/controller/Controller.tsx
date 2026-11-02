@@ -1,19 +1,22 @@
 import { useState, useEffect, useRef } from 'react'
+import * as Tone from 'tone';
+import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
+import { faPlay, faStop, faDice } from '@fortawesome/free-solid-svg-icons';
 import { useLocation } from 'react-router-dom';
 import { useAppSelector, useAppDispatch } from '../../app/hooks';
-import { Button } from '../buttons/Button';
 import { Qubit } from '../qubit/Qubit';
 import { SliderGroup } from '../sliderGroup/SliderGroup';
 import { WebMidi, ControlChangeMessageEvent } from 'webmidi';
 import { midiMap } from '../../midi/midiMap'
 import { oscSocket } from '../../osc/socket';
 
-import { getIsFullScreen, getMintData, getMode, getDestination, getShouldRecord, toggleIsFullScreen } from '../../data/dataSlice';
+import { getIsFullScreen, getMintData, getMode, getDestination, getShouldRecord } from '../../data/dataSlice';
 import { getXParams, getYParams, getZParams, setParam, play, stop, getQubit, randomise, setQubitAxis, getDisabled, setDisabled, getMeasureTime, getSampleError } from '../../synthesis/synthesisSlice';
 import { getBackend, getIsCollapsing, getQasmStatus, setIsMeasuring, setIsCollapsing } from '../../qasm/qasmSlice';
 import { getMidiStatus, getActiveMidiInput, getMidiConnectionRevision } from '../../midi/midiSlice'
 import { handleMeasure, MeasureArgs } from '../../qasm/measure';
 import { mapToRange } from '../../functions/utils';
+import { allNotesOff } from '../../performance/actions';
 import styles from './Controller.module.css';
 
 export function Controller() {
@@ -42,7 +45,20 @@ export function Controller() {
     const [playButtonRef, setPlayButtonRef] = useState<HTMLButtonElement | null>()
     const [isPlaying, setIsPlaying] = useState(false)
     const [measureError, setMeasureError] = useState(false)
+    const [audioError, setAudioError] = useState(false)
     const measureInFlight = useRef(false)
+    const measureAbort = useRef<AbortController | null>(null)
+    const playRequest = useRef(0)
+    const mounted = useRef(true)
+
+    useEffect(() => {
+        mounted.current = true
+        return () => {
+            mounted.current = false
+            measureAbort.current?.abort()
+            dispatch(stop())
+        }
+    }, [dispatch])
 
     useEffect(() => {
         if (!disabled) measureInFlight.current = false
@@ -52,15 +68,46 @@ export function Controller() {
         dispatch(setParam({id, valuesI, value}))
     }
 
-    function togglePlay() {
-        setIsPlaying(!isPlaying)
-        isPlaying ? dispatch(stop()) : dispatch(play())
+    async function togglePlay() {
+        const request = ++playRequest.current
+        if (isPlaying) {
+            setIsPlaying(false)
+            dispatch(stop())
+        } else if (await startAudio() && request === playRequest.current) {
+            setIsPlaying(true)
+            dispatch(play())
+        }
     }
 
-    function handleMeasureClick(destination: number | null = null) {
+    async function startAudio() {
+        setAudioError(false)
+        try {
+            await Tone.start()
+            return mounted.current
+        } catch {
+            if (mounted.current) setAudioError(true)
+            return false
+        }
+    }
+
+    function panic() {
+        playRequest.current++
+        measureAbort.current?.abort()
+        dispatch(allNotesOff())
+        setIsPlaying(false)
+    }
+
+    async function handleMeasureClick(destination: number | null = null) {
         if (disabled || measureInFlight.current) return
+        playRequest.current++
         measureInFlight.current = true
+        measureAbort.current = new AbortController()
+        const signal = measureAbort.current.signal
         setMeasureError(false)
+        if (!await startAudio() || signal.aborted) {
+            measureInFlight.current = false
+            return
+        }
         dispatch(setDisabled(true))
         const { x, y, z } = qubit
 
@@ -77,18 +124,19 @@ export function Controller() {
             mintData,
             backend,
             shouldRecord,
-            dispatch
+            dispatch,
+            signal,
         }
 
         isPlaying && dispatch(stop())
         setIsPlaying(false)
         handleMeasure(measureArgs).catch(error => {
+            if (signal.aborted || !mounted.current) return
             measureInFlight.current = false
             dispatch(stop())
             dispatch(setDisabled(false))
             dispatch(setIsMeasuring(false))
             dispatch(setIsCollapsing(false))
-            if (!isFullScreen && mode !== 'presentation') dispatch(toggleIsFullScreen())
             setMeasureError(true)
             console.error('Measurement failed:', error)
         })
@@ -114,7 +162,7 @@ export function Controller() {
                 if(id === 'play') return playButtonRef?.click()
                 if(id === 'measure') return measureButtonRef?.click()
                 if(id === 'randomise') return dispatch(randomise());
-                if(id === 'config') return document.getElementById('config')?.click()
+                if(id === 'config') return document.getElementById('side-panel-tab-0')?.click()
         }
         input.addListener('controlchange', listener)
         return () => { input.removeListener('controlchange', listener) }
@@ -139,9 +187,10 @@ export function Controller() {
     
     return (
         <>
-            <div className={styles.container}>
+            <div className={`${styles.container} ${mode !== 'advanced' || isFullScreen ? styles.single : ''}`}>
                 {mode === 'advanced' && !isFullScreen &&
                     <section className={`${styles.sliders} sliders`}>
+                        <header><h2>参数范围</h2><span>A</span></header>
                         <SliderGroup group="xParams" label="|0⟩" params={xParams} onChange={handleParamChange} />
                         <SliderGroup group="yParams" label="|+⟩" params={yParams} onChange={handleParamChange} />
                         <SliderGroup group="zParams" label="λ" params={zParams} onChange={handleParamChange} />
@@ -152,10 +201,21 @@ export function Controller() {
                     className={`${styles.qubit} ${isFullScreen && styles.qubitFW}`}
                 >
                     <Qubit size={isFullScreen ? 500 : 350}/>
+                    <div className={styles.buttons}>
+                        {mode !== 'presentation' && <button ref={setPlayButtonRef} aria-pressed={isPlaying}
+                            onClick={togglePlay} disabled={disabled}>
+                            <FontAwesomeIcon icon={isPlaying ? faStop : faPlay} />{isPlaying ? '停止' : '播放'}
+                        </button>}
+                        <button ref={setMeasureButtonRef} onClick={() => handleMeasureClick()} disabled={disabled} aria-busy={isCollapsing}>
+                            <FontAwesomeIcon icon={faDice} />{isCollapsing ? '测量中' : '测量'}
+                        </button>
+                        <button className={styles.panic} aria-label="全部停音" title="全部停音" onClick={panic}><FontAwesomeIcon icon={faStop} /></button>
+                    </div>
                 </section>
                 
                 {mode === 'advanced' && !isFullScreen &&
                     <section className={`${styles.sliders} sliders`}>
+                        <header><h2>参数范围</h2><span>B</span></header>
                         <SliderGroup group="xParams" label="|1⟩" params={xParams} valuesI={1} onChange={handleParamChange} />
                         <SliderGroup group="yParams" label="|-⟩" params={yParams} valuesI={1} onChange={handleParamChange} />
                         <SliderGroup group="zParams" label="λ" params={zParams} valuesI={1} onChange={handleParamChange} />
@@ -163,25 +223,7 @@ export function Controller() {
                 }
             </div>
             
-            <div className={styles.buttons}>
-                {mode !== 'presentation' 
-                && <Button 
-                    name="播放" 
-                    activeName="停止"
-                    onClick={togglePlay}
-                    isActive={isPlaying}
-                    disabled={disabled}
-                    setButtonRef={setPlayButtonRef}
-                />}
-                <Button 
-                    name="测量"
-                    activeName="测量"
-                    onClick={() => handleMeasureClick()}
-                    isActive={isCollapsing}
-                    disabled={disabled}
-                    setButtonRef={setMeasureButtonRef}
-                />
-            </div>
+            {audioError && <p className={styles.error} role="alert">音频启动失败，请重试。</p>}
             {sampleError && <p className={styles.error} role="alert">采样加载失败，请选择其他采样。</p>}
             {measureError && <p className={styles.error} role="alert">测量失败，请重试。</p>}
         

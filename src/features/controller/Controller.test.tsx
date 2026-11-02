@@ -17,6 +17,7 @@ const mockInput = {
     removeListener: jest.fn((_event: string, callback: Function) => { mockListeners.delete(callback); }),
 };
 
+jest.mock('tone', () => ({ start: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('webmidi', () => ({ WebMidi: { getInputById: jest.fn() } }));
 jest.mock('../../osc/socket', () => ({ oscSocket: { on: jest.fn(), removeListener: jest.fn() } }));
 jest.mock('../../qasm/measure', () => ({ handleMeasure: jest.fn() }));
@@ -49,6 +50,7 @@ jest.mock('../../qasm/qasmSlice', () => ({
 }));
 
 beforeEach(() => {
+    (require('tone').start as jest.Mock).mockResolvedValue(undefined);
     mockState = { midi: { isEnabled: true, activeInputID: 'one' }, disabled: false };
     mockListeners.clear();
     mockOscListeners.clear();
@@ -92,7 +94,7 @@ test('owns listeners across input changes and unmount without removing others', 
     expect(mockListeners.has(external)).toBe(true);
 });
 
-test('passes zero continuous values, ignores releases and respects disabled actions', () => {
+test('passes zero continuous values, ignores releases and respects disabled actions', async () => {
     localStorage.setItem('q1synth', JSON.stringify({ 0: { test: 1 } }));
     const view = render(<><Controller /><Presets /></>);
     cc(1, 0); cc(4, 0); cc(58, 0); cc(54, 0); cc(46, 0);
@@ -102,6 +104,7 @@ test('passes zero continuous values, ignores releases and respects disabled acti
     expect(mockDispatch).not.toHaveBeenCalledWith({ type: 'play' });
     expect(mockDispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'load' }));
     cc(54, 1); cc(46, 1);
+    await act(async () => { await Promise.resolve(); });
     expect(mockDispatch).toHaveBeenCalledWith({ type: 'play' });
     expect(mockDispatch).toHaveBeenCalledWith({ type: 'load', payload: { test: 1 } });
     mockDispatch.mockClear();
@@ -111,9 +114,10 @@ test('passes zero continuous values, ignores releases and respects disabled acti
     expect(mockDispatch).not.toHaveBeenCalled();
 });
 
-test('OSC uses exact numeric destination and respects disabled', () => {
+test('OSC uses exact numeric destination and respects disabled', async () => {
     const view = render(<Controller />);
     osc(0); osc(1); osc(); osc(null); osc('0'); osc(2);
+    await act(async () => { await Promise.resolve(); });
     expect(handleMeasure).toHaveBeenCalledTimes(1);
     expect((handleMeasure as jest.Mock).mock.calls.map(call => call[0].destination)).toEqual([0]);
     mockState = { ...mockState, disabled: true };
@@ -123,6 +127,7 @@ test('OSC uses exact numeric destination and respects disabled', () => {
     mockState = { ...mockState, disabled: false };
     view.rerender(<Controller />);
     osc(1);
+    await act(async () => { await Promise.resolve(); });
     expect(handleMeasure).toHaveBeenCalledTimes(2);
     expect((handleMeasure as jest.Mock).mock.calls.map(call => call[0].destination)).toEqual([0, 1]);
 });
@@ -140,15 +145,16 @@ test('a failed measurement releases the lock and permits retry', async () => {
     osc(0);
     await act(async () => { await Promise.resolve(); });
     expect(mockDispatch).toHaveBeenCalledWith({ type: 'disabled', payload: false });
-    expect(mockDispatch).toHaveBeenCalledWith({ type: 'fullscreen' });
+    expect(mockDispatch).not.toHaveBeenCalledWith({ type: 'fullscreen' });
     expect(view.getByRole('alert')).toHaveTextContent('测量失败');
     osc(1);
+    await act(async () => { await Promise.resolve(); });
     expect(handleMeasure).toHaveBeenCalledTimes(2);
     warn.mockRestore();
 });
 
 test.each(['/?id=7', '/?id=7&ensemble=true', '/?ensemble=true&id=7'])(
-    'reads the app ID from router search %s and follows navigation', path => {
+    'reads the app ID from router search %s and follows navigation', async path => {
         let navigate: ReturnType<typeof useNavigate>;
         function Navigation() {
             navigate = useNavigate();
@@ -162,10 +168,34 @@ test.each(['/?id=7', '/?id=7&ensemble=true', '/?ensemble=true&id=7'])(
         expect(handleMeasure).not.toHaveBeenCalled();
         act(() => navigate(path));
         osc(1, '7');
+        await act(async () => { await Promise.resolve(); });
         expect(handleMeasure).toHaveBeenCalledTimes(1);
         expect(handleMeasure).toHaveBeenCalledWith(expect.objectContaining({ destination: 1 }));
     }
 );
+
+test('audio startup failure leaves measurement unlocked and allows retry', async () => {
+    require('tone').start.mockRejectedValueOnce(new Error('blocked'));
+    const view = render(<Controller />);
+    osc(0);
+    await act(async () => { await Promise.resolve(); });
+    expect(handleMeasure).not.toHaveBeenCalled();
+    expect(mockDispatch).not.toHaveBeenCalledWith({ type: 'disabled', payload: true });
+    expect(view.getByRole('alert')).toHaveTextContent('音频启动失败');
+    osc(1);
+    await act(async () => { await Promise.resolve(); });
+    expect(handleMeasure).toHaveBeenCalledWith(expect.objectContaining({ destination: 1 }));
+});
+
+test('panic cancels a play gesture that is still waiting for audio startup', async () => {
+    let resume: () => void = () => {};
+    require('tone').start.mockImplementationOnce(() => new Promise<void>(resolve => { resume = resolve; }));
+    const view = render(<Controller />);
+    fireEvent.click(view.getByRole('button', { name: '播放' }));
+    fireEvent.click(view.getByLabelText('全部停音'));
+    await act(async () => { resume(); await Promise.resolve(); });
+    expect(mockDispatch).not.toHaveBeenCalledWith({ type: 'play' });
+});
 
 test('Controller and Presets rebind a replacement MIDI object with the same ID', () => {
     const external = jest.fn();

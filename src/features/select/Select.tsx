@@ -16,6 +16,7 @@ export function Select({options, title, value, onChange} : selectProps) {
         <div className={styles.container}>
             { title && <h2>{ title }</h2> }
             <select 
+                aria-label={title}
                 className={styles.select}
                 onChange={e => onChange(e)}
                 value={value}
@@ -30,4 +31,4 @@ export function Select({options, title, value, onChange} : selectProps) {
             </select>
         </div> 
     );
-}   
+}

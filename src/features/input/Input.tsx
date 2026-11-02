@@ -15,10 +15,11 @@ export function Input({title, value, onChange} : inputProps) {
         <div>
             { title && <h2>{ title }</h2> }
             <input 
+                aria-label={title}
                 value={value}
                 className={styles.input}
                 onChange={e => onChange(e)}
             />
         </div> 
     );
-}   
+}

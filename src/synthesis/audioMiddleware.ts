@@ -28,7 +28,12 @@ export const audioMiddleware: Middleware<{}, AudioState> = ({ getState, dispatch
             ? formatQuantumParams(state, root.patching!, root.quantum!.program, getQuantumControlOutput(root as RootState))
             : formatSynthParams(state.params, state.qubit);
 
-        if (previous.data?.mode !== root.data?.mode || action.type === allNotesOff.type) {
+        const modeChanged = previous.data?.mode !== root.data?.mode;
+        if (!modeChanged && previous.quantum?.transition && (!quantum || !root.quantum!.transition)) {
+            sound.stopMeasurement();
+        }
+
+        if (modeChanged || action.type === allNotesOff.type) {
             sound.allNotesOff();
         } else if (action.type === noteOn.type) {
             sound.mutate(mapped());
@@ -54,6 +59,7 @@ export const audioMiddleware: Middleware<{}, AudioState> = ({ getState, dispatch
         } else if (action.type === setSample.type && before !== state && state.samples[state.sample]) {
             sound.setBuffer(state.samples[state.sample]);
         } else if (action.type === loadState.type && before !== state) {
+            sound.stopMeasurement();
             sound.setType(state.synth, mapped());
             const samples = action.payload.samples;
             if (state.synth === 'granular' && samples && samples[state.sample]) {
@@ -71,7 +77,11 @@ export const audioMiddleware: Middleware<{}, AudioState> = ({ getState, dispatch
             }
             sound.mutate(mapped());
         } else if (quantum && (previous.quantum !== root.quantum || previous.patching !== root.patching)) {
-            sound.mutate(mapped(), action.type === 'quantum/setMeasurement' ? state.measureTime : 0.03);
+            if (!modeChanged && !previous.quantum?.transition && root.quantum!.transition) {
+                sound.startMeasurement(mapped());
+            } else {
+                sound.mutate(mapped(), action.type === 'quantum/setMeasurement' ? state.measureTime : 0.03);
+            }
         }
         return result;
     };

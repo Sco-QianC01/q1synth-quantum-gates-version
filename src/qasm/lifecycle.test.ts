@@ -34,7 +34,9 @@ jest.mock('tone', () => ({
         scheduleRepeat: jest.fn(() => 1),
         start: () => ({ stop: jest.fn() }),
         once: jest.fn(),
-        clear: jest.fn()
+        clear: jest.fn(),
+        off: jest.fn(),
+        stop: jest.fn()
     },
     Draw: { schedule: jest.fn() }
 }))
@@ -64,6 +66,7 @@ const args: any = {
 beforeEach(() => {
     jest.useFakeTimers()
     dispatch.mockClear()
+    require('tone').Transport.scheduleRepeat.mockReturnValue(1)
 })
 afterEach(() => jest.useRealTimers())
 
@@ -154,6 +157,39 @@ test('invalid measurement data falls back locally instead of producing NaN', asy
     expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({
         type: 'collapse', payload: expect.objectContaining({ x: 0 })
     }))
+})
+
+test('cancelling a pending backend request closes it without starting a fallback sound', async () => {
+    mockSockets[0].fire('connect')
+    const controller = new AbortController()
+    const pending = handleMeasure({ ...args, signal: controller.signal })
+    const socket = mockSockets[mockSockets.length - 1]
+    controller.abort()
+    await pending
+    expect(socket.count('response')).toBe(0)
+    expect(socket.disconnect).toHaveBeenCalledTimes(1)
+    expect(dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'collapse' }))
+    expect(jest.getTimerCount()).toBe(0)
+})
+
+test('cancelling an audible measurement removes its transport work and ignores late frames', async () => {
+    const Tone = require('tone')
+    const controller = new AbortController()
+    await handleMeasure({ ...args, useQasm: false, signal: controller.signal })
+    const onStop = Tone.Transport.once.mock.calls.slice(-1)[0][1]
+    const onTick = Tone.Transport.scheduleRepeat.mock.calls.slice(-1)[0][0]
+    onTick(0)
+    const onDraw = Tone.Draw.schedule.mock.calls.slice(-1)[0][0]
+    controller.abort()
+    expect(Tone.Transport.clear).toHaveBeenCalledWith(1)
+    expect(Tone.Transport.off).toHaveBeenCalledWith('stop', onStop)
+    expect(Tone.Transport.stop).toHaveBeenCalled()
+    dispatch.mockClear()
+    onDraw()
+    onStop()
+    jest.advanceTimersByTime(2000)
+    expect(dispatch).not.toHaveBeenCalled()
+    expect(jest.getTimerCount()).toBe(0)
 })
 
 test('the connection owner can disconnect on unmount', () => {

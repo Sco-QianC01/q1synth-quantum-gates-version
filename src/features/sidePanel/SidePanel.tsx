@@ -1,13 +1,13 @@
-import React, { MouseEvent, useState, useEffect } from 'react';
+import React, { MouseEvent, useState } from 'react';
 import { useAppSelector, useAppDispatch } from '../../app/hooks';
 import { SliderGroup } from '../sliderGroup/SliderGroup';
 import { Select } from '../select/Select';
 import { Input } from '../input/Input';
 import { Button } from '../buttons/Button';
 import { Presets } from '../presets/Presets';
-import { getMode, getShouldRecord, setShouldRecord } from '../../data/dataSlice';
+import { getShouldRecord, setMode } from '../../data/dataSlice';
 import { GateName, gateNames, getGates, addGate, removeGate, setGateValue, SynthType, synthTypes, setSynth, getDisabled, setSample, getSample, getSamples, getMeasureTime, setMeasureTime, getGlobalParams, setQubitAxis } from '../../synthesis/synthesisSlice';
-import { getMidiInputs, setActiveInput, getActiveMidiInput } from '../../midi/midiSlice';
+import { getMidiInputs, setActiveInput, getActiveMidiInput, getMidiStatus, getMidiError } from '../../midi/midiSlice';
 import { getUseQasm, getQasmStatus, getBackend, setBackend } from '../../qasm/qasmSlice';
 import { getSynth, getEnvParams, getModEnvParams, setParam } from '../../synthesis/synthesisSlice';
 import {
@@ -22,15 +22,16 @@ const CircuitPanel = React.lazy(() => import('../circuit/CircuitPanel'));
 export function SidePanel() {
     const dispatch = useAppDispatch();
     const measureTime = useAppSelector(getMeasureTime);
-    const mode = useAppSelector(getMode);
     const disabled = useAppSelector(getDisabled);
     const midiInputs = useAppSelector(getMidiInputs);
     const activeMidiInput = useAppSelector(getActiveMidiInput);
+    const midiEnabled = useAppSelector(getMidiStatus);
+    const midiError = useAppSelector(getMidiError);
     const useQasm = useAppSelector(getUseQasm);
     const qasmConnected = useAppSelector(getQasmStatus);
     const qasmBackend = useAppSelector(getBackend);
     const [active, setActive] = useState(0);
-    const [show, setShow] = useState(false);
+    const [circuitLoaded, setCircuitLoaded] = useState(false);
     const shouldRecord = useAppSelector(getShouldRecord);
     const envParams = useAppSelector(getEnvParams);
     const modEnvParams = useAppSelector(getModEnvParams);
@@ -41,29 +42,23 @@ export function SidePanel() {
     const selectedGates = useAppSelector(getGates);
     const quantumProgram = useAppSelector(getQuantumProgram);
 
-    useEffect(() => {
-        const handleKeyDownRun = (e: KeyboardEvent) => {
-            if (e.code !== 'Escape') return;
-            e.preventDefault();
-            setShow(false);
-        };
-        const handleResize = () => setShow(false);
-
-        window.addEventListener('keydown', handleKeyDownRun);
-        window.addEventListener('resize', handleResize);
-        return () => {
-            window.removeEventListener('keydown', handleKeyDownRun);
-            window.removeEventListener('resize', handleResize);
-        };
-    }, []);
-
     function handleTimeOnClick(e: MouseEvent<HTMLButtonElement>, time: string) {
         dispatch(setMeasureTime(+time));
     }
 
-    function handleHideShow(tab: number) {
-        (show && tab !== active) || setShow(!show);
+    function selectTab(tab: number) {
         setActive(tab);
+        if (tab === 2) setCircuitLoaded(true);
+    }
+
+    function handleTabKey(e: React.KeyboardEvent<HTMLButtonElement>, tab: number) {
+        const next = e.key === 'ArrowRight' ? (tab + 1) % 4
+            : e.key === 'ArrowLeft' ? (tab + 3) % 4
+            : e.key === 'Home' ? 0 : e.key === 'End' ? 3 : null;
+        if (next === null) return;
+        e.preventDefault();
+        selectTab(next);
+        e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next].focus();
     }
 
     function handleMidiSelect(e: React.ChangeEvent<HTMLSelectElement>) {
@@ -101,30 +96,24 @@ export function SidePanel() {
     }
 
     return (
-        <aside className={`${styles.sidePanel} ${show ? styles.sidePanelOpen : styles.sidePanelClosed}`}>
-            <div className={`${styles.sidePanel__content} ${active === 0 && styles.contentActive}`}>
-                <span
-                    className={`${styles.toggle} ${styles.toggle0} ${active === 0 && styles.toggleActive}`}
-                    onClick={() => handleHideShow(0)}
-                >信息</span>
-                <div>
-                    <h2>Q1Synth - Gates Version</h2>
-                    <p>旋转并测量量子比特，以量子设计声音。</p>
-                    <p>鼠标Y控制倾斜角度 (θ)。</p>
-                    <p>鼠标X控制方位角 (φ)。</p>
-                    <p>按住 shift 并移动鼠标X控制球体相位 (λ)。</p>
-                    <p>按 f 进入全屏模式。</p>
-                    <p>按住 shift 并点击预设按钮保存当前应用状态。</p>
-                </div>
+        <aside className={styles.sidePanel} aria-label="参数面板">
+            <div className={styles.tabs} role="tablist" aria-label="参数分类">
+                {['设置', '量子门', '电路', '信息'].map((label, tab) => (
+                    <button
+                        key={label}
+                        type="button"
+                        role="tab"
+                        id={`side-panel-tab-${tab}`}
+                        aria-controls={`side-panel-content-${tab}`}
+                        aria-selected={active === tab}
+                        tabIndex={active === tab ? 0 : -1}
+                        onClick={() => selectTab(tab)}
+                        onKeyDown={e => handleTabKey(e, tab)}
+                    >{label}</button>
+                ))}
             </div>
-            {mode === 'advanced' &&
-                <>
-                    <div className={`${styles.sidePanel__content} ${active === 1 && styles.contentActive}`}>
-                        <span
-                            id="config"
-                            className={`${styles.toggle} ${styles.toggle1} ${active === 1 && styles.toggleActive}`}
-                            onClick={() => handleHideShow(1)}
-                        >设置</span>
+                    <div className={styles.sidePanel__content} role="tabpanel" id="side-panel-content-0"
+                        aria-labelledby="side-panel-tab-0" hidden={active !== 0} tabIndex={0}>
                         <Select
                             title="乐器"
                             options={synthTypes.map((type) => ({ id: type, label: type }))}
@@ -165,16 +154,17 @@ export function SidePanel() {
                         <div className={styles.measureContainer}>
                             <h2>测量时间</h2>
                             <label className={styles.checkboxLabel}>
-                                记录?
+                                录音
                                 <input
                                     className={styles.checkbox}
                                     type="checkbox"
                                     checked={shouldRecord}
-                                    onChange={() => dispatch(setShouldRecord(!shouldRecord))}
+                                    disabled
+                                    title="录音未启用"
                                 />
                             </label>
                         </div>
-                        <div className={styles.buttons}>
+                        <div className={styles.buttons} role="group" aria-label="测量时间">
                             {[1, 5, 10].map((seconds, i) => (
                                 <Button
                                     key={i}
@@ -188,7 +178,8 @@ export function SidePanel() {
 
                         <Select
                             title="MIDI"
-                            options={midiInputs.map(({ id, name }) => ({ id, label: name }))}
+                            options={midiInputs.length ? midiInputs.map(({ id, name }) => ({ id, label: name })) :
+                                [{ id: '', label: midiEnabled ? '无设备' : midiError === 'denied' ? '未授权' : midiError === 'unsupported' ? '不支持' : '未连接' }]}
                             value={activeMidiInput}
                             onChange={handleMidiSelect}
                         />
@@ -203,13 +194,8 @@ export function SidePanel() {
                     </div>
 
                     {/* New Quantum Gate Tab */}
-                    <div className={`${styles.sidePanel__content} ${active === 2 && styles.contentActive}`}>
-                        <span
-                            id="quantumGate"
-                            className={`${styles.toggle} ${styles.toggle2} ${active === 2 && styles.toggleActive}`}
-                            onClick={() => handleHideShow(2)}
-                        >量子门</span>
-
+                    <div className={styles.sidePanel__content} role="tabpanel" id="side-panel-content-1"
+                        aria-labelledby="side-panel-tab-1" hidden={active !== 1} tabIndex={0}>
                         <h2>选择量子门</h2>
                         <div className={styles.gatesGrid}>
                             {gateNames.map(gate => (
@@ -233,6 +219,7 @@ export function SidePanel() {
                                             <div className={styles.sliderContainer}>
                                                 <input
                                                     type="range"
+                                                    aria-label={`${selectedGate.gate} 角度`}
                                                     min="0"
                                                     max="1"
                                                     step="0.01"
@@ -248,13 +235,9 @@ export function SidePanel() {
                             </div>
                         </div>
                     </div>
-                    <div className={`${styles.sidePanel__content} ${active === 3 && styles.contentActive}`}>
-                        <button
-                            type="button"
-                            className={`${styles.toggle} ${styles.toggle3} ${active === 3 && styles.toggleActive}`}
-                            onClick={() => handleHideShow(3)}
-                        >电路</button>
-                        {active === 3 && show && <CircuitBoundary><React.Suspense fallback={<p>正在加载电路...</p>}>
+                    <div className={styles.sidePanel__content} role="tabpanel" id="side-panel-content-2"
+                        aria-labelledby="side-panel-tab-2" hidden={active !== 2} tabIndex={0}>
+                        {circuitLoaded && <CircuitBoundary><React.Suspense fallback={<p>正在加载电路...</p>}>
                             <CircuitPanel
                                 program={quantumProgram}
                                 onAddQubit={() => dispatch(addQubit())}
@@ -268,8 +251,19 @@ export function SidePanel() {
                             />
                         </React.Suspense></CircuitBoundary>}
                     </div>
-                </>
-            }
+            <div className={styles.sidePanel__content} role="tabpanel" id="side-panel-content-3"
+                aria-labelledby="side-panel-tab-3" hidden={active !== 3} tabIndex={0}>
+                <h2>Q1Synth - Gates Version</h2>
+                <p>旋转并测量量子比特，以量子设计声音。</p>
+                <p>鼠标Y控制倾斜角度 (θ)。</p>
+                <p>鼠标X控制方位角 (φ)。</p>
+                <p>按住 shift 并移动鼠标X控制球体相位 (λ)。</p>
+                <p>按 f 进入全屏模式。</p>
+                <p>按住 shift 并点击预设按钮保存当前应用状态。</p>
+            </div>
+            <footer className={styles.footer}>
+                <button type="button" onClick={() => dispatch(setMode('quantum'))}>回工作台</button>
+            </footer>
         </aside>
     );
 }

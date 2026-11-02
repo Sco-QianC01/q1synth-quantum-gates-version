@@ -21,6 +21,9 @@ provide concise labels, values, errors and state indicators.
 - Keep measurement duration, optional reset, progress and cancel together in a
   compact panel. Animate the display and sound from the same trajectory.
   Reset means |0>, not the center of the sphere.
+- A measurement gesture starts audio and supplies its own voice when idle.
+  Existing performance voices take precedence; completion releases only the
+  owned measurement voice and keeps physically held notes.
 - Hold mode waits for a keyboard note and retains the last played note after
   release. Its button must not start a separate unpitched or default voice.
 - MIDI permission errors have a retry command; do not label denial as no devices.
@@ -33,6 +36,10 @@ provide concise labels, values, errors and state indicators.
 - At narrow widths use stacked sections and a horizontally scrollable keyboard.
   Keep the six-qubit selector in one horizontally scrollable row.
 - Preserve the legacy interface and eight legacy preset slots.
+- The classic view uses the same neutral surfaces and restrained control scale.
+  Keep its parameter panel in normal layout with accessible tabs, paired
+  endpoint ranges and values. On narrow screens use a reachable vertical flow.
+  Measurement does not change the layout or force fullscreen.
 
 Design references: the supplied Actias screenshot, the inspected live interface,
 and `moth-quantum/actias-backend` at

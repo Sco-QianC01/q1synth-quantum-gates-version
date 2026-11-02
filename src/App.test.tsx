@@ -1,5 +1,5 @@
 import React from 'react';
-import { act, render } from '@testing-library/react';
+import { act, fireEvent, render } from '@testing-library/react';
 import { MemoryRouter, useNavigate } from 'react-router-dom';
 import App from './App';
 import { connectMidi } from './midi/midiSlice';
@@ -44,8 +44,16 @@ test('removes window listeners when the app unmounts', async () => {
     await act(async () => { await Promise.resolve(); });
     await act(async () => { view.unmount(); });
     expect(removeListener).toHaveBeenCalledWith('keydown', expect.any(Function));
-    expect(removeListener).toHaveBeenCalledWith('resize', expect.any(Function));
     removeListener.mockRestore();
+});
+
+test('keeps the selected classic mode when the window becomes narrow', async () => {
+    global.fetch = jest.fn().mockResolvedValue({ json: async () => [] });
+    render(<MemoryRouter><App /></MemoryRouter>);
+    await act(async () => { await Promise.resolve(); });
+    mockDispatch.mockClear();
+    fireEvent(window, new Event('resize'));
+    expect(mockDispatch).not.toHaveBeenCalledWith({ type: 'data/setMode', payload: 'simple' });
 });
 
 test('keeps the app usable when the sample manifest is unavailable', async () => {

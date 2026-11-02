@@ -59,6 +59,12 @@ export default function Workbench() {
     const file = useRef<HTMLInputElement>(null);
     const pointerNotes = useRef(new Map<number, number>());
     const restored = useRef(false);
+    const mounted = useRef(true);
+    const measureRequest = useRef(0);
+    useEffect(() => {
+        mounted.current = true;
+        return () => { mounted.current = false; };
+    }, []);
     const active = program.qubits.find(qubit => qubit.id === selected) || program.qubits[0];
     const index = program.qubits.indexOf(active);
     const vector = displayVectors[index];
@@ -77,8 +83,16 @@ export default function Workbench() {
     const rotating = ['Rx', 'Ry', 'Rz'].includes(gate);
     const controlId = program.qubits.find(q => q.id === control && q.id !== active.id)?.id ||
         program.qubits.find(q => q.id !== active.id)?.id || '';
-    const arm = () => {
-        void Tone.start().then(() => setAudioReady(true)).catch(() => setStatus('音频启动失败，请重新尝试'));
+    const arm = async () => {
+        try {
+            await Tone.start();
+            if (!mounted.current) return false;
+            setAudioReady(true);
+            return true;
+        } catch {
+            if (mounted.current) setStatus('音频启动失败，请重新尝试');
+            return false;
+        }
     };
     const input = usePerformanceInput({
         inputId: midi.activeInputID, connectionRevision: midi.connectionRevision || 0, baseNote, latch: drone,
@@ -87,7 +101,8 @@ export default function Workbench() {
         onAllNotesOff: () => { dispatch(allNotesOff()); setDrone(false); },
     });
     useMeasurement(() => setDrone(false));
-    const panic = () => { pointerNotes.current.clear(); input.releaseAll(); setDrone(false); };
+    const panic = () => { measureRequest.current++; pointerNotes.current.clear(); input.releaseAll(); setDrone(false); };
+    const restoreOutput = () => { measureRequest.current++; dispatch(clearMeasurement()); };
     const restore = (project: Project, persisted = false) => {
         panic();
         dispatch(setSynth(project.synthesis.synth));
@@ -138,12 +153,16 @@ export default function Workbench() {
         if (!source) return;
         try {
             if (source.size > 1024 * 1024) throw new Error('工程文件超过 1 MB');
-            const project = decodeProject(await source.text());
+            const text = await source.text();
+            if (!mounted.current) return;
+            const project = decodeProject(text);
             if (snapshot !== saved && !window.confirm('载入工程将替换当前未保存的设置，是否继续？')) return;
             restore(project);
         } catch (error) { setStatus(error instanceof Error ? error.message : '工程载入失败'); }
     };
-    const measure = () => {
+    const measure = async () => {
+        const request = ++measureRequest.current;
+        if (!await arm() || request !== measureRequest.current) return;
         try { dispatch(beginQuantumMeasurement(synthesis.measureTime, synthesis.resetAfterMeasure)); }
         catch { setStatus('测量失败，请检查电路'); }
     };
@@ -359,7 +378,7 @@ export default function Workbench() {
                                 onChange={event => dispatch(setResetAfterMeasure(event.target.checked))} />测后归零 |0⟩</label>
                             <div className="measure-actions">
                                 <button className="measure-button" disabled={measuring} onClick={measure}><FontAwesomeIcon icon={faDice} />{measuring ? `${measurementPhase} ${Math.round((quantum.transition?.progress || 0) * 100)}%` : '测量 Z'}</button>
-                                <button aria-label={measuring ? '取消测量' : '恢复电路输出'} title={measuring ? '取消测量' : '恢复电路输出'} onClick={() => dispatch(clearMeasurement())}><FontAwesomeIcon icon={measuring ? faStop : faRotateLeft} /></button>
+                                <button aria-label={measuring ? '取消测量' : '恢复电路输出'} title={measuring ? '取消测量' : '恢复电路输出'} onClick={restoreOutput}><FontAwesomeIcon icon={measuring ? faStop : faRotateLeft} /></button>
                             </div>
                             <progress aria-label="测量进度" max="1" value={quantum.transition?.progress || 0} />
                         </div>

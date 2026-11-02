@@ -9,6 +9,7 @@ jest.mock('./sound', () => ({
         setBuffer: jest.fn(),
         setSampleErrorHandler: jest.fn(),
         noteOn: jest.fn(), noteOff: jest.fn(), allNotesOff: jest.fn(),
+        startMeasurement: jest.fn(), stopMeasurement: jest.fn(),
     },
 }));
 
@@ -21,9 +22,12 @@ import { audioMiddleware } from './audioMiddleware';
 import { applyLegacyGates } from './legacyGates';
 import { formatSynthParams } from './mapping';
 import sound from './sound';
-import quantumReducer, { replaceProgram, setMeasurement, clearMeasurement } from '../quantum/quantumSlice';
-import patchingReducer, { setRoute } from '../patching/patchingSlice';
-import dataReducer from '../data/dataSlice';
+import quantumReducer, {
+    replaceProgram, setMeasurement, clearMeasurement, startMeasurement, advanceMeasurement,
+    finishMeasurement, cancelMeasurement, getQuantumDisplayVectors, getQuantumDisplayRotations, getQuantumControlOutput,
+} from '../quantum/quantumSlice';
+import patchingReducer, { formatQuantumParams, setRoute } from '../patching/patchingSlice';
+import dataReducer, { setMode } from '../data/dataSlice';
 import { noteOn, noteOff, allNotesOff } from '../performance/actions';
 import reducer, {
     addGate, collapseSynth, loadState, play, setParam, setQubit, setSample,
@@ -170,4 +174,96 @@ test('restored gates have unique IDs and bounded values', () => {
         ],
     }));
     expect(store.getState().synthesis.gates).toEqual([{ id: 'one', gate: 'Rx', value: 1 }]);
+});
+
+const makeQuantumStore = () => configureStore({
+    reducer: { synthesis: reducer, data: dataReducer, quantum: quantumReducer, patching: patchingReducer },
+    middleware: defaults => defaults().concat(audioMiddleware),
+});
+
+function measurement(store: ReturnType<typeof makeQuantumStore>, reset = false) {
+    const root = store.getState();
+    return startMeasurement({
+        id: 'shot', bits: [1], from: getQuantumDisplayVectors(root),
+        rotations: getQuantumDisplayRotations(root), seconds: 2, reset,
+    });
+}
+
+test('an accepted idle transition starts audio once and stays continuous through reset', () => {
+    const store = makeQuantumStore();
+    store.dispatch(measurement(store, true));
+    expect(sound.startMeasurement).toHaveBeenCalledTimes(1);
+    const root = store.getState();
+    expect(sound.startMeasurement).toHaveBeenCalledWith(formatQuantumParams(
+        root.synthesis, root.patching, root.quantum.program, getQuantumControlOutput(root),
+    ));
+    store.dispatch(advanceMeasurement({ id: 'shot', progress: 0.5 }));
+    store.dispatch(finishMeasurement('shot'));
+    expect(store.getState().quantum.transition?.phase).toBe('resetting');
+    expect(sound.startMeasurement).toHaveBeenCalledTimes(1);
+    expect(sound.stopMeasurement).not.toHaveBeenCalled();
+    store.dispatch(finishMeasurement('shot:reset'));
+    expect(sound.stopMeasurement).toHaveBeenCalledTimes(1);
+    expect(sound.off).not.toHaveBeenCalled();
+    expect(sound.allNotesOff).not.toHaveBeenCalled();
+});
+
+test.each(['finish', 'cancel', 'restore', 'program', 'preset'])(
+    '%s releases only the measurement voice', ending => {
+        const store = makeQuantumStore();
+        store.dispatch(noteOn({ id: 'held', note: 60, velocity: 1 }));
+        store.dispatch(measurement(store));
+        if (ending === 'finish') store.dispatch(finishMeasurement('shot'));
+        if (ending === 'cancel') store.dispatch(cancelMeasurement('shot'));
+        if (ending === 'restore') store.dispatch(clearMeasurement());
+        if (ending === 'program') store.dispatch(replaceProgram(store.getState().quantum.program));
+        if (ending === 'preset') store.dispatch(loadState(store.getState().synthesis));
+        expect(sound.stopMeasurement).toHaveBeenCalledTimes(1);
+        expect(sound.off).not.toHaveBeenCalled();
+        expect(sound.noteOff).not.toHaveBeenCalled();
+        expect(sound.allNotesOff).not.toHaveBeenCalled();
+    }
+);
+
+test('changing mode clears all audio instead of only releasing the measurement voice', () => {
+    const store = makeQuantumStore();
+    store.dispatch(noteOn({ id: 'held', note: 60, velocity: 1 }));
+    store.dispatch(measurement(store));
+    store.dispatch(setMode('advanced'));
+    expect(sound.allNotesOff).toHaveBeenCalledTimes(1);
+    expect(sound.stopMeasurement).not.toHaveBeenCalled();
+});
+
+test('invalid and stale measurement actions never start or stop audio', () => {
+    const store = makeQuantumStore();
+    const invalid = measurement(store);
+    store.dispatch(startMeasurement({ ...invalid.payload, seconds: NaN }));
+    store.dispatch(advanceMeasurement({ id: 'old', progress: 1 }));
+    store.dispatch(finishMeasurement('old'));
+    expect(sound.startMeasurement).not.toHaveBeenCalled();
+    expect(sound.mutate).not.toHaveBeenCalled();
+    store.dispatch(measurement(store));
+    jest.clearAllMocks();
+    store.dispatch(measurement(store));
+    store.dispatch(advanceMeasurement({ id: 'old', progress: 1 }));
+    store.dispatch(advanceMeasurement({ id: 'shot', progress: NaN }));
+    store.dispatch(cancelMeasurement('old'));
+    store.dispatch(finishMeasurement('old'));
+    expect(sound.startMeasurement).not.toHaveBeenCalled();
+    expect(sound.stopMeasurement).not.toHaveBeenCalled();
+    expect(sound.mutate).not.toHaveBeenCalled();
+});
+
+test('panic cannot revive audio on progress or reset, but a new measurement can start', () => {
+    const store = makeQuantumStore();
+    store.dispatch(measurement(store, true));
+    store.dispatch(allNotesOff());
+    expect(sound.allNotesOff).toHaveBeenCalledTimes(1);
+    store.dispatch(advanceMeasurement({ id: 'shot', progress: 1 }));
+    store.dispatch(finishMeasurement('shot'));
+    store.dispatch(advanceMeasurement({ id: 'shot:reset', progress: 1 }));
+    store.dispatch(finishMeasurement('shot:reset'));
+    expect(sound.startMeasurement).toHaveBeenCalledTimes(1);
+    store.dispatch(measurement(store));
+    expect(sound.startMeasurement).toHaveBeenCalledTimes(2);
 });

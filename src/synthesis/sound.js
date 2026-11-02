@@ -16,6 +16,7 @@ const sound = () => {
     let pendingPlayback = null
     let sampleErrorHandler = () => {}
     const voices = new Map()
+    const measurementVoice = Symbol('measurement')
     const liveSynths = new Set()
     let hasPlayed = false
     const maxVoices = 8
@@ -83,12 +84,26 @@ const sound = () => {
         return true
     }
 
+    function stopMeasurement() {
+        return noteOff(measurementVoice)
+    }
+
+    function startMeasurement(ps) {
+        mutate(ps)
+        if (isPlaying || voices.size) return false
+        const voice = {note: 36, velocity: 1, synth: null}
+        voices.set(measurementVoice, voice)
+        startVoice(voice)
+        return true
+    }
+
     // Velocity is normalized to 0..1; sustain is owned by the input layer.
     function noteOn(id, note, velocity) {
         if (typeof id !== 'string' || !id.trim() ||
             !Number.isInteger(note) || note < 0 || note > 127 ||
             !Number.isFinite(velocity) || velocity < 0 || velocity > 1) return false
         if (velocity === 0) return noteOff(id)
+        stopMeasurement()
         noteOff(id)
         if (voices.size >= maxVoices) noteOff(voices.keys().next().value)
         const voice = {note, velocity, synth: null}
@@ -160,6 +175,7 @@ const sound = () => {
     }
 
     function on(ps) {
+        stopMeasurement()
         isPlaying = true
         params = {...ps}
         if (synthType === 'granular' && (!buffer.loaded || loading)) {
@@ -198,6 +214,7 @@ const sound = () => {
     }
 
     function collapse(startPs, endPs, lag) {
+        stopMeasurement()
         isPlaying = true
         params = {...endPs}
         if (synthType === 'granular' && (!buffer.loaded || loading)) {
@@ -233,6 +250,8 @@ const sound = () => {
         off,
         noteOn,
         noteOff,
+        startMeasurement,
+        stopMeasurement,
         allNotesOff,
         stopDrone,
         mutate,

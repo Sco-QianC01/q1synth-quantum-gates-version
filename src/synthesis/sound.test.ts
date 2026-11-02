@@ -505,3 +505,141 @@ test('replacing a granular sample releases old voices and rebuilds only keys sti
     expect(getSynthByType.mock.calls[2][1].n).toBe(69);
     sound.off();
 });
+
+test('idle measurement starts one mapped voice at the voiceParams pitch baseline', () => {
+    const { sound, getSynthByType } = setup();
+    expect(sound.startMeasurement(performanceParams)).toBe(true);
+    const voice = getSynthByType.mock.results[0].value;
+    expect(voice.on).toHaveBeenCalledWith({ ...performanceParams, amp: 1, vol: 1 }, 0.05);
+    sound.mutate({ ...performanceParams, n: 48 });
+    expect(voice.mutate).toHaveBeenLastCalledWith({ ...performanceParams, n: 48 }, 0.05, 0.05);
+    expect(sound.startMeasurement(performanceParams)).toBe(false);
+    expect(getSynthByType).toHaveBeenCalledTimes(1);
+    sound.stopMeasurement();
+    sound.stopMeasurement();
+    expect(voice.off).toHaveBeenCalledTimes(1);
+});
+
+test.each(['key', 'drone'])('measurement reuses an active %s and ending leaves it sounding', source => {
+    const { sound, getSynthByType } = setup();
+    if (source === 'key') sound.noteOn('held', 60, 0.5);
+    else sound.on(performanceParams);
+    const voice = getSynthByType.mock.results[0].value;
+    expect(sound.startMeasurement(performanceParams)).toBe(false);
+    expect(getSynthByType).toHaveBeenCalledTimes(1);
+    sound.stopMeasurement();
+    expect(voice.off).not.toHaveBeenCalled();
+    expect(voice.kill).not.toHaveBeenCalled();
+    expect(voice.mutate).toHaveBeenCalled();
+});
+
+test('real notes take over a measurement voice while retaining eight independent keys', () => {
+    const { sound, getSynthByType } = setup();
+    sound.startMeasurement(performanceParams);
+    const automatic = getSynthByType.mock.results[0].value;
+    sound.noteOn('', 60, 1);
+    sound.noteOn('zero', 60, 0);
+    expect(automatic.off).not.toHaveBeenCalled();
+    for (let i = 0; i < 8; i++) sound.noteOn(`key:${i}`, 60 + i, 1);
+    expect(automatic.off).toHaveBeenCalledTimes(1);
+    sound.stopMeasurement();
+    expect(getSynthByType.mock.results.slice(1).every(result =>
+        result.value.off.mock.calls.length === 0)).toBe(true);
+    sound.noteOn('ninth', 68, 1);
+    expect(getSynthByType.mock.results[1].value.off).toHaveBeenCalledTimes(1);
+    sound.allNotesOff();
+});
+
+test('panic kills a measurement immediately and subsequent mutations cannot revive it', () => {
+    const { sound, getSynthByType } = setup();
+    sound.startMeasurement(performanceParams);
+    const voice = getSynthByType.mock.results[0].value;
+    sound.allNotesOff();
+    expect(voice.kill).toHaveBeenCalledTimes(1);
+    sound.mutate({ ...performanceParams, n: 48 });
+    sound.stopMeasurement();
+    expect(getSynthByType).toHaveBeenCalledTimes(1);
+    expect(voice.mutate).toHaveBeenCalledTimes(1);
+});
+
+test('mode changes kill real sound voices and tails without late measurement revival', () => {
+    jest.isolateModules(() => {
+        const { configureStore } = require('@reduxjs/toolkit');
+        const { audioMiddleware } = require('./audioMiddleware');
+        const synthesis = require('./synthesisSlice');
+        const data = require('../data/dataSlice');
+        const quantum = require('../quantum/quantumSlice');
+        const sound = require('./sound').default;
+        const { getSynthByType } = require('./utils');
+        const { resetEffects } = require('./global');
+        const input = require('../performance/actions');
+        const store = configureStore({
+            reducer: {
+                synthesis: synthesis.default, data: data.default, quantum: quantum.default,
+                patching: require('../patching/patchingSlice').default,
+            },
+            middleware: (defaults: any) => defaults().concat(audioMiddleware),
+        });
+        store.dispatch(quantum.startMeasurement({
+            id: 'shot', bits: [1], seconds: 2, reset: true,
+            from: quantum.getQuantumDisplayVectors(store.getState()),
+            rotations: quantum.getQuantumDisplayRotations(store.getState()),
+        }));
+        store.dispatch(input.noteOn({ id: 'held', note: 60, velocity: 1 }));
+        store.dispatch(synthesis.play());
+        store.dispatch(input.noteOn({ id: 'released', note: 64, velocity: 1 }));
+        store.dispatch(input.noteOff('released'));
+        const voices = getSynthByType.mock.results.map((result: any) => result.value);
+        expect(voices).toHaveLength(4);
+        expect(voices.every((voice: any) => voice.kill.mock.calls.length === 0)).toBe(true);
+        store.dispatch(data.setMode('advanced'));
+        expect(voices.every((voice: any) => voice.kill.mock.calls.length === 1)).toBe(true);
+        expect(sound.noteOff('held')).toBe(false);
+        expect(resetEffects).toHaveBeenCalledTimes(1);
+        store.dispatch(data.setMode('quantum'));
+        store.dispatch(quantum.advanceMeasurement({ id: 'shot', progress: 1 }));
+        store.dispatch(quantum.finishMeasurement('shot'));
+        store.dispatch(quantum.advanceMeasurement({ id: 'shot:reset', progress: 1 }));
+        store.dispatch(quantum.finishMeasurement('shot:reset'));
+        expect(getSynthByType).toHaveBeenCalledTimes(4);
+        expect(voices.every((voice: any) => voice.kill.mock.calls.length === 1)).toBe(true);
+    });
+});
+
+test('a queued granular measurement starts once with the latest mapping after its sample loads', async () => {
+    const { sound, getSynthByType, ToneAudioBuffer } = setup();
+    const finish = deferBuffer(ToneAudioBuffer);
+    sound.setType('granular', performanceParams);
+    const loading = sound.setBuffer('measurement.wav');
+    sound.startMeasurement(performanceParams);
+    sound.mutate({ ...performanceParams, n: 48 });
+    finish();
+    await loading;
+    expect(getSynthByType).toHaveBeenCalledTimes(1);
+    expect(getSynthByType.mock.calls[0][1].n).toBe(48);
+    sound.stopMeasurement();
+    expect(getSynthByType.mock.results[0].value.off).toHaveBeenCalledTimes(1);
+});
+
+test.each(['stopMeasurement', 'allNotesOff', 'takeover'])(
+    '%s prevents a pending granular measurement from playing late', async ending => {
+        const { sound, getSynthByType, ToneAudioBuffer } = setup();
+        const finish = deferBuffer(ToneAudioBuffer);
+        sound.setType('granular', performanceParams);
+        const loading = sound.setBuffer('measurement.wav');
+        sound.startMeasurement(performanceParams);
+        sound.mutate({ ...performanceParams, n: 48 });
+        expect(getSynthByType).not.toHaveBeenCalled();
+        if (ending === 'takeover') sound.noteOn('held', 60, 1);
+        else sound[ending]();
+        finish();
+        await loading;
+        if (ending === 'takeover') {
+            expect(getSynthByType).toHaveBeenCalledTimes(1);
+            expect(getSynthByType.mock.calls[0][1].n).toBe(72);
+            sound.stopMeasurement();
+            expect(getSynthByType.mock.results[0].value.off).not.toHaveBeenCalled();
+        } else expect(getSynthByType).not.toHaveBeenCalled();
+        sound.off();
+    }
+);

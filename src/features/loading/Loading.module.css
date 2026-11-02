@@ -15,18 +15,23 @@
     position: absolute;
     width: 100vw;
     height: 100%;
-    background-color: blue;
-    opacity: 0.75;
+    background-color: #252825;
+    opacity: 0.9;
     z-index: -10;
 }
 
 .spinner {
     z-index: 10;
-    height: 5em;
-    width: 5em;
+    height: 24px;
+    width: 24px;
+    color: #66cbb8;
     animation: rotation 2s;
     animation-timing-function: linear;
     animation-iteration-count: infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .spinner, .response:last-of-type::after { animation: none; }
 }
 
 .responses {

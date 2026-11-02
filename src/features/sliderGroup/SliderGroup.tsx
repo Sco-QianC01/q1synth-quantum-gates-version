@@ -2,6 +2,7 @@ import { useAppSelector, useAppDispatch} from '../../app/hooks';
 import { Param, getDisabled, toggleSelectedParam, moveSelectedParams } from '../../synthesis/synthesisSlice';
 import Slider from 'rc-slider';
 import 'rc-slider/assets/index.css';
+import { scaleParamValue } from '../../synthesis/mapping';
 
 import styles from './SliderGroup.module.css';
 
@@ -27,12 +28,19 @@ export function SliderGroup({group, label, params, valuesI = 0, invert = false, 
                         ${invert ? styles.textrightA : ''} 
                         ${styles.h2}
                     `}
-                    onClick={() => dispatch(moveSelectedParams(group))}
-                >{ label }</h2> 
+                >{isSelectable ? <button type="button" onClick={() => dispatch(moveSelectedParams(group))}>{label}</button> : label}</h2>
             }
             
-            {params.map(({type, values, selected, id}, i) => (
+            {params.map(param => {
+                const { type, values, selected, id } = param;
+                return (
                 <div key={id} className={styles.container}>
+                    <div className={styles.caption}>
+                        {isSelectable ? <button type="button" className={`${styles.label} ${selected ? styles.labelSelected : ''}`}
+                            aria-pressed={!!selected} onClick={() => dispatch(toggleSelectedParam(id))}>{type}</button>
+                            : <span className={styles.label}>{type}</span>}
+                        <output>{scaleParamValue(param, values[valuesI])}</output>
+                    </div>
                     <Slider
                         className={styles.slider}
                         min={0} 
@@ -41,17 +49,10 @@ export function SliderGroup({group, label, params, valuesI = 0, invert = false, 
                         step={0.0001}
                         disabled={disabled}
                         value={values[valuesI]}
+                        ariaLabelForHandle={`${type} ${label || group} ${valuesI + 1}`}
                     />
-                    <p 
-                        className={`
-                            ${styles.label} 
-                            ${invert ? styles.labelInvert : ''} 
-                            ${selected ? styles.labelSelected : ''}
-                        `}
-                        onClick={() => isSelectable && dispatch(toggleSelectedParam(id))}
-                    >{ type }</p>
                 </div>
-            ))}
+            ); })}
         </div> 
     )
 }

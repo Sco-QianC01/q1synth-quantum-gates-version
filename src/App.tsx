@@ -18,6 +18,8 @@ import './App.css';
 import { connectSocQasm } from './qasm/socket'
 import { connectOsc, sendXyz } from './osc/socket'
 import React from 'react';
+import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
+import { faArrowLeft, faShuffle, faExpand, faCompress } from '@fortawesome/free-solid-svg-icons';
 const Workbench = React.lazy(() => import('./features/workbench/Workbench'));
 
 declare global {
@@ -81,18 +83,15 @@ function App() {
     useEffect(() => {
         const handleFullScreen = (e: KeyboardEvent) : void => {
             (mode === 'simple' || mode === 'advanced')
-                && e.key === 'f' 
-                && (e.target as HTMLElement).nodeName.toLowerCase() !== 'input'
+                && e.key === 'f' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey
+                && !(e.target as HTMLElement).closest('input, textarea, select, [contenteditable="true"]')
                 && dispatch(toggleIsFullScreen())
         };
-        const handleResize = () => window.innerWidth < 600 && mode === 'advanced' && dispatch(setMode('simple'))
 
         window.addEventListener('keydown', handleFullScreen)
-        window.addEventListener('resize', handleResize)
 
         return () => {
             window.removeEventListener('keydown', handleFullScreen)
-            window.removeEventListener('resize', handleResize)
         }
     }, [dispatch, mode]);
 
@@ -104,29 +103,24 @@ function App() {
         <React.Suspense fallback={<div className="workbench-loading">量子合成器</div>}><Workbench /></React.Suspense>
     </div>;
     return (
-        <div className="App">
-            <div className="main">
-                {!isFullScreen &&
-                    <div className="info">
-                        <h1>量子合成器</h1>
-                        <div className="modes">
-                            <button className="btn-mode" onClick={() => dispatch(setMode('quantum'))}>多量子工作台</button> |{' '}
-                            <button 
-                                className={`btn-mode ${mode === 'simple' && 'btn-mode--active'}`}
-                                onClick={() => dispatch(setMode('simple'))}
-                            >简单模式</button> | <button
-                                className={`btn-mode ${mode === 'advanced' && 'btn-mode--active'}`}
-                                onClick={() => dispatch(setMode('advanced'))}
-                            >高级模式</button> | <button
-                            className={`btn-mode`}
-                            onClick={() => dispatch(randomise())}
-                            >随机设置</button>
-                        </div>
+        <div className={`App App--classic ${isFullScreen ? 'App--focus' : ''}`}>
+            {!isFullScreen && <header className="classic-header">
+                <div className="classic-brand"><h1>量子合成器</h1><span>Q1Synth · 经典</span></div>
+                <div className="classic-toolbar">
+                    <button className="classic-back" onClick={() => dispatch(setMode('quantum'))}><FontAwesomeIcon icon={faArrowLeft} /> 多量子工作台</button>
+                    <div className="classic-modes" aria-label="经典模式">
+                        <button aria-pressed={mode === 'simple'} onClick={() => dispatch(setMode('simple'))}>简单模式</button>
+                        <button aria-pressed={mode === 'advanced'} onClick={() => dispatch(setMode('advanced'))}>高级模式</button>
                     </div>
-                }
-                <Controller />
+                    <button className="classic-randomise" onClick={() => dispatch(randomise())}><FontAwesomeIcon icon={faShuffle} /><span>随机设置</span></button>
+                    <button title="专注视图" aria-label="专注视图" onClick={() => dispatch(toggleIsFullScreen())}><FontAwesomeIcon icon={faExpand} /></button>
+                </div>
+            </header>}
+            {isFullScreen && <button className="classic-exit-focus" title="退出专注视图" aria-label="退出专注视图" onClick={() => dispatch(toggleIsFullScreen())}><FontAwesomeIcon icon={faCompress} /></button>}
+            <div className="classic-layout">
+                <main className="main"><Controller /></main>
+                {!isFullScreen && <SidePanel />}
             </div>
-            {!isFullScreen && <SidePanel /> }
             { isMeasuring && <Loading /> }
         </div>
     );

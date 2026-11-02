@@ -1,20 +1,18 @@
 .ul {
-    position: absolute;
-    left: calc(100% + 1.5em);
-    top: 0;
-    margin-top: 0;
+    position: static;
+    margin: 12px 0 0;
     list-style: none;
     padding-left: 0;
-    color: #03A062;
-    font-size: 0.85em;
-    height: 100%;
-    overflow: hidden;
+    color: #66cbb8;
+    font: 11px/1.6 "Source Code Pro", monospace;
+    height: auto;
     width: max-content;
 }
 
 .item {
-    opacity: 0.4;
+    display: none;
 }
+.item:last-of-type { display: block; }
 
 @media (max-width: 786px) {
     .ul {
@@ -40,7 +38,7 @@
 }
 
 .label {
-    color: white;
+    color: #bfcac2;
     text-align: center;
     display: inline-block;
     padding-right: 0.5em;

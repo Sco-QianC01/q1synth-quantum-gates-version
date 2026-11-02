@@ -159,8 +159,79 @@ svg linearGradient {
     padding: 1em 0 0 0;
 }
 
+.App--classic {
+    --classic-bg: #4b4b4b;
+    --classic-line: #70716e;
+    --classic-text: #f0efeb;
+    max-width: none;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-start;
+    height: 100dvh;
+    min-height: 100dvh;
+    overflow: hidden;
+    background: var(--classic-bg);
+    color: var(--classic-text);
+    font: 13px/1.5 "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif;
+    letter-spacing: 0;
+}
+.classic-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex: none;
+    min-height: 64px;
+    gap: 16px;
+    padding: 0 24px;
+    background: #282828;
+    border-bottom: 1px solid #5b5c59;
+}
+.classic-brand { display: flex; align-items: baseline; gap: 16px; white-space: nowrap; }
+.classic-brand h1 { margin: 0; font-size: 20px; font-weight: 500; }
+.classic-brand > span { color: #bdbfbb; font-size: 11px; }
+.classic-toolbar { display: flex; align-items: center; gap: 8px; }
+.App--classic button { font: inherit; letter-spacing: 0; }
+.classic-toolbar button, .classic-exit-focus {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-width: 36px;
+    height: 36px;
+    padding: 0 12px;
+    border: 1px solid #676965;
+    border-radius: 3px;
+    background: #444543;
+    color: var(--classic-text);
+    cursor: pointer;
+}
+.classic-toolbar button:hover { background: #565753; }
+.classic-toolbar .classic-back { border-color: transparent; background: transparent; }
+.classic-modes { display: flex; }
+.classic-modes button { border-radius: 0; }
+.classic-modes button:first-child { border-radius: 3px 0 0 3px; }
+.classic-modes button:last-child { border-radius: 0 3px 3px 0; border-left: 0; }
+.classic-modes button[aria-pressed="true"] { color: #242625; background: #eeece5; border-color: #eeece5; }
+.classic-exit-focus { position: fixed; z-index: 20; right: 20px; top: 16px; }
+.classic-layout { display: grid; grid-template-columns: minmax(0, 1fr) 340px; flex: 1; min-height: 0; }
+.App--classic .main { padding: 28px 24px; min-width: 0; min-height: 0; overflow-y: auto; justify-content: flex-start; }
+.App--focus .classic-layout { grid-template-columns: minmax(0, 1fr); }
+.App--focus .main { justify-content: center; }
+.App--classic :focus-visible { outline: 2px solid #66cbb8; outline-offset: 3px; }
+.App--classic button:disabled { opacity: 0.4; cursor: default; }
+@media (max-width: 1100px) {
+    .App--classic { overflow-y: auto; }
+    .classic-header { flex-wrap: wrap; padding: 12px 20px; gap: 10px; }
+    .classic-layout { display: flex; flex-direction: column; min-height: auto; }
+    .App--classic .main { flex: none; overflow: visible; }
+}
 @media (max-width: 600px) {
-    .sliders {
-        display: none;
-    }
+    .classic-header { padding: 12px 16px; }
+    .classic-brand { width: 100%; justify-content: space-between; gap: 8px; }
+    .classic-brand h1 { font-size: 18px; }
+    .classic-toolbar { width: 100%; flex-wrap: wrap; gap: 6px; }
+    .classic-toolbar button { padding: 0 9px; }
+    .classic-toolbar .classic-back { padding-left: 0; font-size: 12px; }
+    .classic-randomise span { display: none; }
+    .App--classic .main { padding: 20px 16px; }
 }
