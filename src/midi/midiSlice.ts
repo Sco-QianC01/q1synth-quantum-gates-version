@@ -13,6 +13,7 @@ export interface MidiState {
   activeInputID: string;
   // Optional for state restored from versions without connection tracking.
   connectionRevision?: number;
+  error?: 'unsupported' | 'denied' | 'connection' | null;
 }
 
 const initialState: MidiState = {
@@ -20,6 +21,7 @@ const initialState: MidiState = {
   inputs: [],
   activeInputID: '',
   connectionRevision: 0,
+  error: null,
 };
 
 export const midiSlice = createSlice({
@@ -28,6 +30,7 @@ export const midiSlice = createSlice({
   reducers: {
     setMidiStatus: (state, action: PayloadAction<boolean>) => {
       state.isEnabled = action.payload;
+      if (action.payload) state.error = null;
     },
     setMidiInputs: (state, action: PayloadAction<MidiInput[]>) => {
       state.inputs = action.payload;
@@ -38,9 +41,11 @@ export const midiSlice = createSlice({
     refreshMidiConnection: (state, action: PayloadAction<{
       isEnabled: boolean;
       inputs: MidiInput[];
+      error?: MidiState['error'];
     }>) => {
       state.isEnabled = action.payload.isEnabled;
       state.inputs = action.payload.inputs;
+      state.error = action.payload.error || null;
       if (!state.inputs.some(input => input.id === state.activeInputID)) {
         const preferred = state.inputs.find(input => input.name === 'from Max 1');
         state.activeInputID = preferred?.id || state.inputs[0]?.id || '';
@@ -57,6 +62,7 @@ export const getMidiInputs = (state: RootState) => state.midi.inputs;
 export const getActiveMidiInput = (state: RootState) => state.midi.activeInputID;
 export const getMidiConnectionRevision = (state: RootState) =>
   state.midi.connectionRevision || 0;
+export const getMidiError = (state: RootState) => state.midi.error || null;
 
 let pendingEnable: Promise<unknown> | null = null;
 
@@ -71,62 +77,84 @@ async function ensureMidiEnabled() {
   }
 }
 
-function refreshMidi(dispatch: Dispatch, isEnabled = WebMidi.enabled) {
+function refreshMidi(dispatch: Dispatch, isEnabled = WebMidi.enabled,
+  error: MidiState['error'] = null) {
   dispatch(midiSlice.actions.refreshMidiConnection({
     isEnabled,
     inputs: isEnabled ? WebMidi.inputs.map(({ id, name }) => ({ id, name })) : [],
+    error,
   }));
 }
 
 const supportsMidi = () =>
   WebMidi.enabled || (typeof navigator !== 'undefined' && !!navigator.requestMIDIAccess);
 
-// Compatibility snapshot; mounted consumers should use connectMidi for owned listeners.
-export const enableMidi = (): AppThunk<Promise<void>> => async (dispatch) => {
-  if (!supportsMidi()) return;
+async function initializeMidi(dispatch: Dispatch, ready: () => void,
+  active: () => boolean = () => true) {
+  if (!supportsMidi()) {
+    if (active()) refreshMidi(dispatch, false, 'unsupported');
+    return;
+  }
   try {
     await ensureMidiEnabled();
-    refreshMidi(dispatch);
+    if (active()) ready();
   } catch (error) {
+    if (!active()) return;
     console.error('Failed to enable WebMIDI:', error);
-    refreshMidi(dispatch, false);
+    const name = (error as { name?: string } | null)?.name;
+    refreshMidi(dispatch, false,
+      name === 'NotAllowedError' || name === 'SecurityError' ? 'denied' : 'connection');
   }
-};
+}
 
-const connections = new Map<Dispatch, { users: number; dispose: () => void }>();
+const connections = new Map<Dispatch, {
+  users: number;
+  enable: () => Promise<void>;
+  dispose: () => void;
+}>();
+
+// Retry through the mounted owner so successful permission grants also restore hotplug.
+export const enableMidi = (): AppThunk<Promise<void>> => (dispatch) =>
+  connections.get(dispatch)?.enable() ||
+  initializeMidi(dispatch, () => refreshMidi(dispatch));
 
 export function connectMidi(dispatch: Dispatch): () => void {
-  let connection = connections.get(dispatch);
+  // Thunks receive a middleware dispatch wrapper, not the public store.dispatch.
+  const owner = (dispatch as Dispatch & ((thunk: AppThunk<Dispatch>) => Dispatch))(
+    innerDispatch => innerDispatch);
+  let connection = connections.get(owner);
   if (!connection) {
     let disposed = false;
+    let listening = false;
+    let pending: Promise<void> | null = null;
     const refresh = () => {
       if (!disposed) refreshMidi(dispatch);
     };
     const current = {
       users: 0,
+      enable: () => {
+        if (!pending) {
+          pending = initializeMidi(dispatch, () => {
+            if (!listening) {
+              WebMidi.addListener('connected', refresh);
+              WebMidi.addListener('disconnected', refresh);
+              listening = true;
+            }
+            refresh();
+          }, () => !disposed).finally(() => { pending = null; });
+        }
+        return pending;
+      },
       dispose: () => {
         disposed = true;
-        connections.delete(dispatch);
+        connections.delete(owner);
         WebMidi.removeListener('connected', refresh);
         WebMidi.removeListener('disconnected', refresh);
       },
     };
-    connections.set(dispatch, current);
+    connections.set(owner, current);
     connection = current;
-    void (async () => {
-      if (!supportsMidi()) return;
-      try {
-        await ensureMidiEnabled();
-        if (disposed) return;
-        WebMidi.addListener('connected', refresh);
-        WebMidi.addListener('disconnected', refresh);
-        refresh();
-      } catch (error) {
-        if (disposed) return;
-        console.error('Failed to enable WebMIDI:', error);
-        refreshMidi(dispatch, false);
-      }
-    })();
+    void current.enable();
   }
   const current = connection;
   current.users++;

@@ -109,6 +109,16 @@ test('invalid external controls do not replace state or trigger audio', () => {
     expect(sound.setType).not.toHaveBeenCalled();
     expect(sound.setBuffer).not.toHaveBeenCalled();
 });
+test('selecting the current engine preserves edited parameters and sounding voices', () => {
+    const store = makeStore();
+    store.dispatch(setParam({ id: 'reverb', valuesI: 0, value: 0.4 }));
+    const previous = store.getState().synthesis;
+    jest.clearAllMocks();
+    store.dispatch(setSynth('fm'));
+    expect(store.getState().synthesis).toBe(previous);
+    expect(sound.setType).not.toHaveBeenCalled();
+    expect(sound.mutate).not.toHaveBeenCalled();
+});
 
 test('sample failures are reflected in state and can be cleared', () => {
     const store = makeStore();

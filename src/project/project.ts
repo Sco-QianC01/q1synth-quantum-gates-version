@@ -9,14 +9,14 @@ export interface Project {
     name: string;
     program: QuantumProgram;
     routes: Routes;
-    synthesis: Pick<SynthesisState, 'synth' | 'params' | 'sample' | 'measureTime'> & { sampleSource?: string };
+    synthesis: Pick<SynthesisState, 'synth' | 'params' | 'sample' | 'measureTime' | 'resetAfterMeasure'> & { sampleSource?: string };
 }
 export function encodeProject(name: string, program: QuantumProgram, routes: Routes, synthesis: SynthesisState): string {
-    const { synth, params, sample, measureTime } = synthesis;
+    const { synth, params, sample, measureTime, resetAfterMeasure } = synthesis;
     const source = synthesis.samples[sample];
     const sampleSource = typeof window !== 'undefined' && source?.startsWith(`${window.location.origin}/samples/`)
         ? new URL(source).pathname : source;
-    return JSON.stringify({ version: 1, name, program, routes, synthesis: { synth, params, sample, measureTime, sampleSource } });
+    return JSON.stringify({ version: 1, name, program, routes, synthesis: { synth, params, sample, measureTime, resetAfterMeasure, sampleSource } });
 }
 export function decodeProject(text: string): Project {
     if (text.length > 1024 * 1024) throw new Error('工程文件超过 1 MB');
@@ -32,16 +32,25 @@ export function decodeProject(text: string): Project {
     const incoming = data.synthesis.params;
     if (!incoming || typeof incoming !== 'object') throw new Error('参数数据无效');
     const normalizedParams: SynthesisState['params'] = {};
+    const movableGroups = ['xParams', 'yParams', 'zParams'];
+    const movable = new Map(movableGroups.flatMap(group => params[group]).map(param => [param.id, param]));
+    const seenParams = new Set<string>();
     Object.entries(params).forEach(([group, entries]) => {
-        normalizedParams[group] = entries.map(param => {
-            const entry = Array.isArray(incoming[group]) && incoming[group].find((item: any) => item?.id === param.id);
+        const moving = movableGroups.includes(group);
+        if (!Array.isArray(incoming[group])) throw new Error('参数分组无效');
+        normalizedParams[group] = (moving ? incoming[group] : entries).map((item: any) => {
+            const param = moving ? movable.get(item?.id) : item;
+            if (!param || seenParams.has(param.id)) throw new Error('参数分组无效');
+            const entry = moving ? item : incoming[group].find((value: any) => value?.id === param.id);
             if (!entry || !Array.isArray(entry.values) || entry.values.length !== param.values.length ||
                 entry.values.some((value: unknown) => typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 1)) {
                 throw new Error(`参数 ${param.id} 无效`);
             }
+            seenParams.add(param.id);
             return { ...param, values: [...entry.values] };
         });
     });
+    if (Array.from(movable.keys()).some(id => !seenParams.has(id))) throw new Error('参数数据缺失');
     const ids = new Set(['fm', 'granular', 'subtractive'].flatMap(synth =>
         Object.values(reducer(undefined, setSynth(synth as SynthesisState['synth'])).params).flat().map(param => param.id)));
     if (!Array.isArray(data.routes) || data.routes.length > ids.size) throw new Error('参数连线无效');
@@ -51,9 +60,10 @@ export function decodeProject(text: string): Project {
             !data.program.qubits.some((qubit: any) => qubit.id === route.qubit)) throw new Error('参数连线无效');
         seen.add(route.param);
     });
-    const { sample, measureTime, sampleSource } = data.synthesis;
+    const { sample, measureTime, sampleSource, resetAfterMeasure = true } = data.synthesis;
     if (!Number.isInteger(sample) || sample < 0 || sample > 10000 ||
-        !Number.isFinite(measureTime) || measureTime < 0.01 || measureTime > 30) throw new Error('演奏设置无效');
+        !Number.isFinite(measureTime) || measureTime < 0.01 || measureTime > 30 ||
+        typeof resetAfterMeasure !== 'boolean') throw new Error('演奏设置无效');
     if (sampleSource !== undefined) {
         if (typeof sampleSource !== 'string' || sampleSource.length > 2048) throw new Error('采样地址无效');
         const relative = sampleSource.startsWith('/samples/') && !sampleSource.includes('..');
@@ -61,5 +71,5 @@ export function decodeProject(text: string): Project {
         if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('采样地址无效');
     } else if (sample >= baseline.samples.length) throw new Error('采样地址缺失');
     return { version: 1, name: data.name, program: data.program, routes: data.routes,
-        synthesis: { synth: data.synthesis.synth, params: normalizedParams, sample, measureTime, ...(sampleSource ? { sampleSource } : {}) } };
+        synthesis: { synth: data.synthesis.synth, params: normalizedParams, sample, measureTime, resetAfterMeasure, ...(sampleSource ? { sampleSource } : {}) } };
 }

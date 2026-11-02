@@ -6,7 +6,7 @@ import { formatSynthParams } from './mapping';
 import sound from './sound';
 import { noteOn, noteOff, allNotesOff, stopDrone } from '../performance/actions';
 import { formatQuantumParams, Routes } from '../patching/patchingSlice';
-import { getQuantumOutput, QuantumState } from '../quantum/quantumSlice';
+import { getQuantumControlOutput, QuantumState } from '../quantum/quantumSlice';
 import type { RootState } from '../app/store';
 import type { SynthesisState } from './synthesisSlice';
 import {
@@ -25,7 +25,7 @@ export const audioMiddleware: Middleware<{}, AudioState> = ({ getState, dispatch
         const state = root.synthesis;
         const quantum = root.data?.mode === 'quantum' && root.quantum && root.patching;
         const mapped = () => quantum
-            ? formatQuantumParams(state, root.patching!, root.quantum!.program, getQuantumOutput(root as RootState))
+            ? formatQuantumParams(state, root.patching!, root.quantum!.program, getQuantumControlOutput(root as RootState))
             : formatSynthParams(state.params, state.qubit);
 
         if (previous.data?.mode !== root.data?.mode || action.type === allNotesOff.type) {

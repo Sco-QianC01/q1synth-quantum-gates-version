@@ -1,17 +1,18 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as Tone from 'tone';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import { faAtom, faCodeBranch, faSliders, faWaveSquare, faSave, faFolderOpen, faDownload, faPlus, faTrash, faArrowUp, faArrowDown, faStop, faPlay, faRotateLeft, faDice, faMinus } from '@fortawesome/free-solid-svg-icons';
+import { faAtom, faCodeBranch, faSliders, faWaveSquare, faSave, faFolderOpen, faDownload, faPlus, faTrash, faArrowUp, faArrowDown, faStop, faInfinity, faRotateLeft, faDice, faMinus, faPlug } from '@fortawesome/free-solid-svg-icons';
 import { useAppDispatch, useAppSelector } from '../../app/hooks';
 import { setMode } from '../../data/dataSlice';
-import { setActiveInput } from '../../midi/midiSlice';
-import { addQubit, removeQubit, setQubitAngle, addGate, removeGate, moveGate, getQuantumOutput, setMeasurement, clearMeasurement, replaceProgram } from '../../quantum/quantumSlice';
-import { quantumGateNames, QuantumGate } from '../../quantum/model';
-import { sampleCircuit } from '../../quantum/engine';
+import { setActiveInput, enableMidi } from '../../midi/midiSlice';
+import { addQubit, removeQubit, setQubitAngle, rotateQubit, setQubitRotation, addGate, removeGate, moveGate, getQuantumOutput, getQuantumDisplayVectors, getQuantumDisplayRotations, getQuantumControlOutput, beginQuantumMeasurement, clearMeasurement, replaceProgram } from '../../quantum/quantumSlice';
+import { quantumGateNames, QuantumGate, Rotation } from '../../quantum/model';
+import { identityRotation, rotationBetween } from '../../quantum/rotation';
+import { useMeasurement } from '../../quantum/useMeasurement';
 import { components, Component, setRoute, disconnectRoute, replaceRoutes, formatQuantumParams } from '../../patching/patchingSlice';
-import { loadState, setSynth, setParam, setSample, setMeasureTime, updateSamples, play, SynthType, Param } from '../../synthesis/synthesisSlice';
+import { loadState, setSynth, setParam, setSample, setMeasureTime, setResetAfterMeasure, updateSamples, SynthType, Param } from '../../synthesis/synthesisSlice';
 import { scaleParamValue } from '../../synthesis/mapping';
-import { noteOn, noteOff, allNotesOff, stopDrone } from '../../performance/actions';
+import { noteOn, noteOff, allNotesOff } from '../../performance/actions';
 import { usePerformanceInput } from '../../performance/usePerformanceInput';
 import { decodeProject, encodeProject, Project, storageKey } from '../../project/project';
 import { setProjectName, setSavedProject, markStorageRead } from '../../project/projectSlice';
@@ -42,6 +43,9 @@ export default function Workbench() {
     const projectState = useAppSelector(state => state.project);
     const { name, saved } = projectState;
     const output = useAppSelector(getQuantumOutput);
+    const displayVectors = useAppSelector(getQuantumDisplayVectors);
+    const displayRotations = useAppSelector(getQuantumDisplayRotations);
+    const controls = useAppSelector(getQuantumControlOutput);
     const program = quantum.program;
     const [tab, setTab] = useState<typeof tabs[number]['id']>('qubits');
     const [selected, setSelected] = useState('q0');
@@ -57,9 +61,18 @@ export default function Workbench() {
     const restored = useRef(false);
     const active = program.qubits.find(qubit => qubit.id === selected) || program.qubits[0];
     const index = program.qubits.indexOf(active);
-    const vector = output.blochVectors[index];
-    const values = formatQuantumParams(synthesis, routes, program, output);
+    const vector = displayVectors[index];
+    const stateAngles = {
+        theta: vector.radius > 0.00000001 ? Math.acos(Math.max(-1, Math.min(1, vector.z / vector.radius))) : 0,
+        phi: Math.atan2(vector.y, vector.x),
+    };
+    const values = formatQuantumParams(synthesis, routes, program, controls);
+    const measuring = !!quantum.transition;
+    const measurementPhase = quantum.transition?.phase === 'resetting' ? '归零' : '测量';
     const snapshot = encodeProject(name, program, routes, synthesis);
+    useEffect(() => {
+        if (status === '工程已保存' && snapshot !== saved) setStatus('');
+    }, [status, snapshot, saved]);
     const controlled = ['CX', 'CZ', 'SWAP'].includes(gate);
     const rotating = ['Rx', 'Ry', 'Rz'].includes(gate);
     const controlId = program.qubits.find(q => q.id === control && q.id !== active.id)?.id ||
@@ -68,13 +81,14 @@ export default function Workbench() {
         void Tone.start().then(() => setAudioReady(true)).catch(() => setStatus('音频启动失败，请重新尝试'));
     };
     const input = usePerformanceInput({
-        inputId: midi.activeInputID, connectionRevision: midi.connectionRevision || 0, baseNote,
+        inputId: midi.activeInputID, connectionRevision: midi.connectionRevision || 0, baseNote, latch: drone,
         onNoteOn: (id, note, velocity) => { arm(); dispatch(noteOn({ id, note, velocity })); },
         onNoteOff: id => { dispatch(noteOff(id)); },
         onAllNotesOff: () => { dispatch(allNotesOff()); setDrone(false); },
     });
-    const panic = () => { input.releaseAll(); setDrone(false); };
-    const restore = (project: Project) => {
+    useMeasurement(() => setDrone(false));
+    const panic = () => { pointerNotes.current.clear(); input.releaseAll(); setDrone(false); };
+    const restore = (project: Project, persisted = false) => {
         panic();
         dispatch(setSynth(project.synthesis.synth));
         dispatch((dispatch, getState) => {
@@ -89,11 +103,11 @@ export default function Workbench() {
         dispatch(replaceRoutes(project.routes));
         setSelected(project.program.qubits[0].id);
         dispatch(setProjectName(project.name));
-        dispatch((dispatch, getState) => {
+        if (persisted) dispatch((dispatch, getState) => {
             const state = getState();
             dispatch(setSavedProject(encodeProject(project.name, state.quantum.program, state.patching, state.synthesis)));
         });
-        setStatus('工程已载入');
+        setStatus(persisted ? '工程已载入' : '工程已载入，尚未保存');
     };
     useEffect(() => {
         if (restored.current || projectState.storageRead) return;
@@ -101,7 +115,7 @@ export default function Workbench() {
         dispatch(markStorageRead());
         try {
             const stored = localStorage.getItem(storageKey);
-            if (stored) restore(decodeProject(stored));
+            if (stored) restore(decodeProject(stored), true);
         } catch { setStatus('本地工程无法读取，原记录已保留'); }
         // Load once; live edits must not be replaced on later store updates.
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -130,8 +144,17 @@ export default function Workbench() {
         } catch (error) { setStatus(error instanceof Error ? error.message : '工程载入失败'); }
     };
     const measure = () => {
-        try { dispatch(setMeasurement(sampleCircuit(program))); }
+        try { dispatch(beginQuantumMeasurement(synthesis.measureTime, synthesis.resetAfterMeasure)); }
         catch { setStatus('测量失败，请检查电路'); }
+    };
+    const setStateAngle = (axis: 'theta' | 'phi', value: number) => {
+        const angles = { ...stateAngles, [axis]: value };
+        const target = {
+            x: vector.radius * Math.sin(angles.theta) * Math.cos(angles.phi),
+            y: vector.radius * Math.sin(angles.theta) * Math.sin(angles.phi),
+            z: vector.radius * Math.cos(angles.theta), radius: vector.radius,
+        };
+        dispatch(rotateQubit({ id: active.id, delta: rotationBetween(vector, target) }));
     };
     const paramSlider = (param: Param, endpoint: number, suffix = '') => <input
         type="range" min="0" max="1" step="0.001" value={param.values[endpoint]}
@@ -198,14 +221,14 @@ export default function Workbench() {
                     </div>
                     {tab === 'qubits' && <div className="qubits-view">
                         <section className="preparation">
-                            <header><h2>初始态 · q{index}</h2><button title="删除量子位" aria-label="删除量子位" disabled={program.qubits.length === 1} onClick={() => {
+                            <header><h2>球面控制 · q{index}</h2><button title="删除量子位" aria-label="删除量子位" disabled={program.qubits.length === 1} onClick={() => {
                                 if (program.gates.some(g => g.target === active.id || g.control === active.id) && !window.confirm('删除量子位及其关联门，是否继续？')) return;
                                 dispatch(removeQubit(active.id));
                             }}><FontAwesomeIcon icon={faTrash} /></button></header>
                             {(['theta', 'phi'] as const).map((axis, i) => <label className={`angle angle-${i}`} key={axis}>
                                 <span>{['θ', 'φ'][i]}</span><input aria-label={`q${index} ${axis}`} type="range" min={axis === 'theta' ? 0 : -180} max="180" step="1"
-                                    value={active[axis] * 180 / Math.PI} onChange={event => dispatch(setQubitAngle({ id: active.id, axis, value: Number(event.target.value) * Math.PI / 180 }))} />
-                                <output>{(active[axis] * 180 / Math.PI).toFixed(0)}°</output>
+                                    disabled={measuring || vector.radius < 0.00000001} value={stateAngles[axis] * 180 / Math.PI} onChange={event => setStateAngle(axis, Number(event.target.value) * Math.PI / 180)} />
+                                <output>{vector.radius < 0.00000001 ? '—' : `${(stateAngles[axis] * 180 / Math.PI).toFixed(0)}°`}</output>
                             </label>)}
                             <h2>参数连线</h2>{patchRows(true)}
                             <aside className="state-readout"><h2>联合概率</h2><div className="probability-list">
@@ -213,14 +236,22 @@ export default function Workbench() {
                                     <code>|{i.toString(2).padStart(program.qubits.length, '0')}⟩</code><meter min="0" max="1" value={probability} /><span>{(probability * 100).toFixed(1)}%</span>
                                 </div>)}
                             </div>{program.qubits.length > 1 && <span className="basis-order">q{program.qubits.length - 1} … q0</span>}</aside>
+                            <details className="preparation-details"><summary>初始态</summary>
+                                {(['theta', 'phi'] as const).map((axis, i) => <label className={`angle angle-${i}`} key={axis}>
+                                    <span>{['θ', 'φ'][i]}</span><input aria-label={`q${index} 初始 ${axis}`} type="range" min={axis === 'theta' ? 0 : -180} max="180" step="1"
+                                        disabled={measuring} value={active[axis] * 180 / Math.PI}
+                                        onChange={event => dispatch(setQubitAngle({ id: active.id, axis, value: Number(event.target.value) * Math.PI / 180 }))} />
+                                    <output>{(active[axis] * 180 / Math.PI).toFixed(0)}°</output>
+                                </label>)}
+                            </details>
                         </section>
                         <section className="state-view">
-                            <header><h2>q{index}</h2><span>{quantum.measurement ? '测量态' : '电路输出'}</span></header>
-                            <BlochView vector={vector} label={`q${index}`} onRotate={(theta: number, phi: number) => {
-                                dispatch(setQubitAngle({ id: active.id, axis: 'theta', value: active.theta + theta }));
-                                const azimuth = ((active.phi + phi + 3 * Math.PI) % (2 * Math.PI)) - Math.PI;
-                                dispatch(setQubitAngle({ id: active.id, axis: 'phi', value: azimuth }));
-                            }} />
+                            <header><h2>q{index}</h2><div className="state-tools"><span>{measuring ? `${measurementPhase}中` : quantum.measurement ? '测量态' : '电路输出'}</span>
+                                <button aria-label="复位旋转" title="复位旋转" disabled={measuring}
+                                    onClick={() => dispatch(setQubitRotation({ id: active.id, rotation: quantum.measurement
+                                        ? quantum.measuredRotations[active.id] || identityRotation : identityRotation }))}><FontAwesomeIcon icon={faRotateLeft} /></button></div></header>
+                            <BlochView key={active.id} vector={vector} rotation={displayRotations[index]} disabled={measuring} label={`q${index}`}
+                                onRotate={(delta: Rotation) => dispatch(rotateQubit({ id: active.id, delta }))} />
                             <div className="vector-values">{(['x', 'y', 'z', 'radius'] as const).map(axis =>
                                 <span key={axis}><b>{axis === 'radius' ? 'r' : axis}</b>{vector[axis].toFixed(3)}</span>)}</div>
                         </section>
@@ -273,10 +304,13 @@ export default function Workbench() {
                 </div>
                 <section className="performance" aria-label="演奏控制">
                     <div className="performance-toolbar">
-                        <label className="midi-select">MIDI<select aria-label="MIDI 输入" value={midi.activeInputID} onChange={event => dispatch(setActiveInput(event.target.value))}>
-                            <option value="">{midi.isEnabled ? '无设备' : '不可用'}</option>{midi.inputs.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+                        <div className="midi-select"><label>MIDI<select aria-label="MIDI 输入" value={midi.activeInputID} onChange={event => dispatch(setActiveInput(event.target.value))}>
+                            <option value="">{midi.isEnabled ? '无设备' : midi.error === 'denied' ? '未授权' : midi.error === 'unsupported' ? '不支持' : '未连接'}</option>
+                            {midi.inputs.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+                            <button className="midi-retry" type="button" aria-label="重新连接 MIDI" title={midi.error === 'unsupported' ? '浏览器不支持 Web MIDI' : '重新连接 MIDI'}
+                                disabled={midi.error === 'unsupported'} onClick={() => void dispatch(enableMidi())}><FontAwesomeIcon icon={faPlug} /></button></div>
                         <div className="octave"><button aria-label="降低八度" title="降低八度" disabled={baseNote <= 12} onClick={() => { panic(); setBaseNote(baseNote - 12); }}><FontAwesomeIcon icon={faMinus} /></button><span>C{baseNote / 12 - 1}</span><button aria-label="升高八度" title="升高八度" disabled={baseNote >= 96} onClick={() => { panic(); setBaseNote(baseNote + 12); }}><FontAwesomeIcon icon={faPlus} /></button></div>
-                        <button className="drone-button" aria-pressed={drone} onClick={() => { arm(); dispatch(drone ? stopDrone() : play()); setDrone(!drone); }}><FontAwesomeIcon icon={drone ? faStop : faPlay} /> 持续音</button>
+                        <button className="drone-button" aria-pressed={drone} onClick={() => setDrone(!drone)}><FontAwesomeIcon icon={faInfinity} /> 持续音</button>
                         <button className="panic" aria-label="全部停音" title="全部停音" onClick={panic}><FontAwesomeIcon icon={faStop} /> 停音</button>
                         <label className="master-volume">音量{paramSlider(synthesis.params.globalParams[0], 0)}</label>
                     </div>
@@ -317,12 +351,17 @@ export default function Workbench() {
                             {synthesis.synth === 'fm' && envelope('modEnvParams', '调制包络')}
                         </div>}
                         </div>
-                        <div className="measure-controls">
-                            <label>过渡<input aria-label="测量过渡秒数" type="number" min="0.01" max="30" step="0.1" value={synthesis.measureTime}
+                        <div className="measure-controls" aria-busy={measuring}>
+                            <header><h2>测量</h2><output aria-label="测量结果">{quantum.outcome ? `|${[...quantum.outcome].reverse().join('')}⟩` : '—'}</output></header>
+                            <label className="measure-duration">过渡<input aria-label="测量过渡秒数" type="number" min="0.01" max="30" step="0.1" disabled={measuring} value={synthesis.measureTime}
                                 onChange={event => { const value = Number(event.target.value); if (value >= 0.01 && value <= 30) dispatch(setMeasureTime(value)); }} />s</label>
-                            <button className="measure-button" onClick={measure}><FontAwesomeIcon icon={faDice} /> 测量 Z</button>
-                            <button aria-label="恢复电路输出" title="恢复电路输出" onClick={() => dispatch(clearMeasurement())}><FontAwesomeIcon icon={faRotateLeft} /></button>
-                            <output aria-label="测量结果">{quantum.measurement ? `|${[...quantum.measurement].reverse().join('')}⟩` : '—'}</output>
+                            <label className="reset-measure"><input type="checkbox" aria-label="测后归零" checked={synthesis.resetAfterMeasure} disabled={measuring}
+                                onChange={event => dispatch(setResetAfterMeasure(event.target.checked))} />测后归零 |0⟩</label>
+                            <div className="measure-actions">
+                                <button className="measure-button" disabled={measuring} onClick={measure}><FontAwesomeIcon icon={faDice} />{measuring ? `${measurementPhase} ${Math.round((quantum.transition?.progress || 0) * 100)}%` : '测量 Z'}</button>
+                                <button aria-label={measuring ? '取消测量' : '恢复电路输出'} title={measuring ? '取消测量' : '恢复电路输出'} onClick={() => dispatch(clearMeasurement())}><FontAwesomeIcon icon={measuring ? faStop : faRotateLeft} /></button>
+                            </div>
+                            <progress aria-label="测量进度" max="1" value={quantum.transition?.progress || 0} />
                         </div>
                     </div>
                 </section>

@@ -38,6 +38,7 @@ export interface SynthesisState {
     gates: GateOperation[]
     params: {[key: string]: Param[]}
     measureTime: number
+    resetAfterMeasure: boolean
     sample: number
     samples: string[]
     sampleError: boolean
@@ -55,6 +56,7 @@ const initialState: SynthesisState = {
     },
     gates: [],
     measureTime: 5,
+    resetAfterMeasure: true,
     params: {
         xParams: genericParams,
         yParams: synthesisParams[initialSynth],
@@ -93,7 +95,7 @@ export const synthesisSlice = createSlice({
     initialState,
     reducers: {
         setSynth: (state, action: PayloadAction<SynthType>) => {
-            if (!synthTypes.includes(action.payload)) return;
+            if (!synthTypes.includes(action.payload) || action.payload === state.synth) return;
             state.synth = action.payload;
             state.params.xParams = genericParams;
             state.params.yParams = synthesisParams[action.payload];
@@ -194,6 +196,7 @@ export const synthesisSlice = createSlice({
                 ]
             }
             if (Number.isFinite(measureTime) && measureTime > 0) state.measureTime = measureTime;
+            if (typeof action.payload.resetAfterMeasure === 'boolean') state.resetAfterMeasure = action.payload.resetAfterMeasure;
             
             if (Number.isInteger(sample) && sample >= 0 && sample < state.samples.length) state.sample = sample;
             if (Array.isArray(action.payload.gates)) {
@@ -222,6 +225,9 @@ export const synthesisSlice = createSlice({
         },
         setMeasureTime: (state, action: PayloadAction<number>) => {
             if (Number.isFinite(action.payload) && action.payload > 0) state.measureTime = action.payload;
+        },
+        setResetAfterMeasure: (state, action: PayloadAction<boolean>) => {
+            if (typeof action.payload === 'boolean') state.resetAfterMeasure = action.payload;
         }
     }
 });
@@ -261,7 +267,8 @@ export const {
     setSample,
     setSampleError,
     updateSamples,
-    setMeasureTime
+    setMeasureTime,
+    setResetAfterMeasure
 } = synthesisSlice.actions;
 
 export const play = createAction('synthesis/play');

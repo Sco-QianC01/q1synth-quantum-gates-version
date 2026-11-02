@@ -2,7 +2,8 @@ import { createSlice, PayloadAction } from '@reduxjs/toolkit';
 import type { QuantumProgram, QuantumResult } from '../quantum/model';
 import type { SynthesisState } from '../synthesis/synthesisSlice';
 import { scaleParamValue } from '../synthesis/mapping';
-import { removeQubit } from '../quantum/quantumSlice';
+import { removeQubit, replaceProgram } from '../quantum/quantumSlice';
+import { validateQuantumProgram } from '../quantum/model';
 
 export const components = ['x', 'y', 'z', 'p1', 'radius'] as const;
 export type Component = typeof components[number];
@@ -28,12 +29,18 @@ const slice = createSlice({
     extraReducers: builder => {
         builder.addCase(removeQubit, (state, action) =>
             state.filter(route => route.qubit !== action.payload));
+        builder.addCase(replaceProgram, (state, action) => {
+            if (!validateQuantumProgram(action.payload)) return;
+            const ids = new Set(action.payload.qubits.map(qubit => qubit.id));
+            return state.filter(route => ids.has(route.qubit));
+        });
     },
 });
 export const { setRoute, disconnectRoute, replaceRoutes } = slice.actions;
 export default slice.reducer;
 
-export function sourceValue(route: Route, program: QuantumProgram, result: QuantumResult) {
+type QuantumControls = Pick<QuantumResult, 'blochVectors' | 'marginalProbabilities'>;
+export function sourceValue(route: Route, program: QuantumProgram, result: QuantumControls) {
     const index = program.qubits.findIndex(qubit => qubit.id === route.qubit);
     if (index < 0) return 0;
     if (route.component === 'p1') return result.marginalProbabilities[index];
@@ -42,7 +49,7 @@ export function sourceValue(route: Route, program: QuantumProgram, result: Quant
 }
 
 export function formatQuantumParams(
-    synthesis: SynthesisState, routes: Routes, program: QuantumProgram, result: QuantumResult,
+    synthesis: SynthesisState, routes: Routes, program: QuantumProgram, result: QuantumControls,
 ): Record<string, number> {
     const values: Record<string, number> = {};
     ['xParams', 'yParams', 'zParams'].forEach(group => {

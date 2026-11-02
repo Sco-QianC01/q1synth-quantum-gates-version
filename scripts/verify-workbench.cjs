@@ -85,13 +85,14 @@ async function main() {
             await page.screenshot({ path: path.join(directory, `desktop-${width}.png`) });
         }
         await page.setViewportSize({ width: 1440, height: 1000 });
-        const sphereBefore = await page.getByRole('img').getAttribute('aria-label');
+        const sphereBefore = await page.getByRole('group', { name: /布洛赫向量/ }).getAttribute('aria-label');
         const box = await page.locator('.bloch-stage').boundingBox();
         await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
         await page.mouse.down();
         await page.mouse.move(box.x + box.width * 0.6, box.y + box.height * 0.65, { steps: 6 });
         await page.mouse.up();
-        assert.notEqual(await page.getByRole('img').getAttribute('aria-label'), sphereBefore);
+        await page.waitForFunction(before => document.querySelector('.bloch-stage').getAttribute('aria-label') !== before, sphereBefore);
+        assert.notEqual(await page.getByRole('group', { name: /布洛赫向量/ }).getAttribute('aria-label'), sphereBefore);
         await page.locator('h1').click();
         await page.keyboard.down('z');
         await page.keyboard.down('x');
@@ -131,13 +132,16 @@ async function main() {
         await page.getByRole('button', { name: 'Bell', exact: true }).click();
         await page.screenshot({ path: path.join(directory, 'circuit.png') });
         await page.getByRole('button', { name: '量子位', exact: true }).click();
-        const sphere = page.getByRole('img');
+        const sphere = page.getByRole('group', { name: /布洛赫向量/ });
         assert.match(await sphere.getAttribute('aria-label'), /r 0\.000/);
         checks.bell = await page.locator('.probability-list').innerText();
         assert.ok(checks.bell.includes('|00⟩') && checks.bell.includes('|11⟩'));
+        await page.getByLabel('测后归零', { exact: true }).uncheck();
+        await page.getByLabel('测量过渡秒数').fill('0.4');
         await page.getByRole('button', { name: '测量 Z', exact: true }).click();
         checks.measurement = await page.getByLabel('测量结果').innerText();
         assert.match(checks.measurement, /^\|(00|11)⟩$/);
+        await page.getByRole('button', { name: '测量 Z', exact: true }).waitFor();
         assert.match(await sphere.getAttribute('aria-label'), /r 1\.000/);
         await page.getByLabel('恢复电路输出').click();
         assert.match(await sphere.getAttribute('aria-label'), /r 0\.000/);

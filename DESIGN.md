@@ -13,7 +13,17 @@ provide concise labels, values, errors and state indicators.
   full-height column. The state display fits above the performance panel;
   the parameter column scrolls independently when vertical space is limited.
 - Draw smooth latitude and longitude lines, colored coordinate planes and the
-  actual state vector. Basis labels follow the camera projection.
+  actual state vector. The mesh rotates continuously under trackball input;
+  basis labels remain in the fixed measurement frame and follow camera projection.
+  Use a short fading state trail, a small grab marker and no release inertia.
+- Surface-angle controls follow the current vector. Keep initial preparation
+  separate. A zero-radius local state has no direction control.
+- Keep measurement duration, optional reset, progress and cancel together in a
+  compact panel. Animate the display and sound from the same trajectory.
+  Reset means |0>, not the center of the sphere.
+- Hold mode waits for a keyboard note and retains the last played note after
+  release. Its button must not start a separate unpitched or default voice.
+- MIDI permission errors have a retry command; do not label denial as no devices.
 - Six-qubit output comes from one state vector. Bloch vector length remains
   visible for mixed local states.
 - Source selectors route reduced-state coordinates and probabilities to two
@@ -21,6 +31,7 @@ provide concise labels, values, errors and state indicators.
 - All visible instruments and commands must operate. Do not show unavailable
   sampler, wavetable or network backends as active controls.
 - At narrow widths use stacked sections and a horizontally scrollable keyboard.
+  Keep the six-qubit selector in one horizontally scrollable row.
 - Preserve the legacy interface and eight legacy preset slots.
 
 Design references: the supplied Actias screenshot, the inspected live interface,

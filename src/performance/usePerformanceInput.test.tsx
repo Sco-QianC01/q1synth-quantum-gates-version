@@ -221,3 +221,197 @@ test('disconnect clears sounding notes; missing/disabled MIDI never requests acc
     expect(WebMidi.getInputById).not.toHaveBeenCalled();
     expect(WebMidi.enable).not.toHaveBeenCalled();
 });
+
+test('enabling latch is silent and never resurrects a released note', () => {
+    const view = mount();
+    act(() => { api.press('pointer:1', 60); api.release('pointer:1'); });
+    (options.onNoteOn as jest.Mock).mockClear();
+    view.rerender(<Harness {...options} latch />);
+    expect(api.heldNotes).toEqual([]);
+    expect(options.onNoteOn).not.toHaveBeenCalled();
+    act(() => { api.press('pointer:1', 62); api.release('pointer:1'); });
+    expect(api.heldNotes).toEqual([62]);
+    view.rerender(<Harness {...options} />);
+    expect(api.heldNotes).toEqual([]);
+    view.rerender(<Harness {...options} latch />);
+    expect(api.heldNotes).toEqual([]);
+    expect(options.onNoteOn).toHaveBeenCalledTimes(1);
+});
+
+test('screen latch replaces notes across pointer reuse and independent sources', () => {
+    options.latch = true;
+    mount();
+    expect(options.onNoteOn).not.toHaveBeenCalled();
+    act(() => { api.press('pointer:1', 60); api.release('pointer:1'); });
+    expect(api.heldNotes).toEqual([60]);
+    expect(options.onNoteOff).not.toHaveBeenCalled();
+    act(() => api.press('pointer:1', 62));
+    expect(api.heldNotes).toEqual([62]);
+    expect(options.onNoteOff).toHaveBeenCalledWith('pointer:1');
+    act(() => api.release('pointer:1'));
+    input.emit('noteon', note(1, 64));
+    input.emit('noteoff', note(1, 64));
+    expect(api.heldNotes).toEqual([64]);
+    act(() => api.press('pointer:1', 65));
+    expect(api.heldNotes).toEqual([65]);
+    expect(options.onNoteOff).toHaveBeenCalledWith('midi:one:1:64');
+    act(() => { api.release('pointer:1'); api.release('pointer:1'); });
+    expect(api.heldNotes).toEqual([65]);
+    act(() => api.releaseAll());
+    expect(api.heldNotes).toEqual([]);
+});
+
+test('computer keyboard latch holds only the latest released key, including after transposition', () => {
+    options.latch = true;
+    const view = mount();
+    fireEvent.keyDown(window, { code: 'KeyZ' });
+    fireEvent.keyUp(window, { code: 'KeyZ' });
+    expect(api.heldNotes).toEqual([48]);
+    fireEvent.keyDown(window, { code: 'KeyX' });
+    expect(api.heldNotes).toEqual([50]);
+    view.rerender(<Harness {...options} baseNote={60} />);
+    fireEvent.keyUp(window, { code: 'KeyX' });
+    expect(api.heldNotes).toEqual([50]);
+    fireEvent.keyDown(window, { code: 'KeyZ' });
+    fireEvent.keyDown(window, { code: 'KeyZ', repeat: true });
+    fireEvent.keyUp(window, { code: 'KeyZ' });
+    expect(api.heldNotes).toEqual([60]);
+    expect(options.onNoteOn).toHaveBeenCalledTimes(3);
+});
+
+test('MIDI latch replaces channels and treats velocity zero as a physical release', () => {
+    options.latch = true;
+    mount();
+    input.emit('noteon', note());
+    input.emit('noteon', note(1, 60, 0));
+    expect(api.heldNotes).toEqual([60]);
+    input.emit('noteon', note(2, 62));
+    expect(api.heldNotes).toEqual([62]);
+    input.emit('noteoff', note(1, 60));
+    input.emit('noteoff', note(2, 62));
+    expect(api.heldNotes).toEqual([62]);
+    expect(options.onNoteOff).toHaveBeenCalledTimes(1);
+    expect(options.onNoteOff).toHaveBeenCalledWith('midi:one:1:60');
+});
+
+test('disabling latch releases its note while retaining physically held polyphony', () => {
+    options.latch = true;
+    const view = mount();
+    act(() => api.press('pointer:1', 60));
+    fireEvent.keyDown(window, { code: 'KeyZ' });
+    input.emit('noteon', note(2, 64));
+    input.emit('noteoff', note(2, 64));
+    expect(api.heldNotes).toEqual([48, 60, 64]);
+    view.rerender(<Harness {...options} latch={false} />);
+    expect(api.heldNotes).toEqual([48, 60]);
+    act(() => api.release('pointer:1'));
+    fireEvent.keyUp(window, { code: 'KeyZ' });
+    expect(api.heldNotes).toEqual([]);
+    expect(options.onAllNotesOff).not.toHaveBeenCalled();
+});
+
+test('disabling latch while its latest key is down keeps it until physical release', () => {
+    const view = mount();
+    fireEvent.keyDown(window, { code: 'KeyZ' });
+    view.rerender(<Harness {...options} latch />);
+    expect(options.onNoteOn).toHaveBeenCalledTimes(1);
+    act(() => api.press('pointer:1', 60));
+    view.rerender(<Harness {...options} latch={false} />);
+    expect(api.heldNotes).toEqual([48, 60]);
+    expect(options.onNoteOff).not.toHaveBeenCalled();
+    act(() => api.release('pointer:1'));
+    fireEvent.keyUp(window, { code: 'KeyZ' });
+    expect(api.heldNotes).toEqual([]);
+});
+
+test('latch and channel pedals release independently without losing the latest note', () => {
+    options.latch = true;
+    const view = mount();
+    cc(1, 127); cc(2, 127);
+    input.emit('noteon', note(1, 60));
+    input.emit('noteoff', note(1, 60));
+    input.emit('noteon', note(2, 62));
+    input.emit('noteoff', note(2, 62));
+    expect(api.heldNotes).toEqual([60, 62]);
+    cc(1, 0);
+    expect(api.heldNotes).toEqual([62]);
+    cc(2, 0);
+    expect(api.heldNotes).toEqual([62]);
+    cc(2, 127);
+    input.emit('noteon', note(2, 62));
+    input.emit('noteoff', note(2, 62));
+    view.rerender(<Harness {...options} latch={false} />);
+    expect(api.heldNotes).toEqual([62]);
+    cc(1, 0);
+    expect(api.heldNotes).toEqual([62]);
+    cc(2, 0);
+    expect(api.heldNotes).toEqual([]);
+});
+
+test('retriggering a pedal-held MIDI ID clears its stale release even with latch enabled', () => {
+    options.latch = true;
+    mount();
+    cc(1, 127);
+    input.emit('noteon', note());
+    input.emit('noteoff', note());
+    input.emit('noteon', note());
+    act(() => { api.press('pointer:1', 62); api.release('pointer:1'); });
+    cc(1, 0);
+    expect(api.heldNotes).toEqual([60, 62]);
+    input.emit('noteoff', note());
+    expect(api.heldNotes).toEqual([62]);
+});
+
+test.each(['panic', 'allnotesoff', 'allsoundoff', 120, 123, 'blur', 'hidden', 'disconnected',
+    'disable', 'revision', 'unmount'])('latch is silenced and cleared by %s', event => {
+    options.latch = true;
+    const view = mount();
+    cc(1, 127);
+    input.emit('noteon', note());
+    input.emit('noteoff', note());
+    act(() => { api.press('pointer:1', 64); api.release('pointer:1'); });
+    const noteOn = options.onNoteOn as jest.Mock;
+    noteOn.mockClear();
+    if (typeof event === 'number') cc(1, 0, event);
+    else if (event === 'panic') act(() => api.releaseAll());
+    else if (event === 'blur') fireEvent.blur(window);
+    else if (event === 'hidden') {
+        const hidden = jest.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+        fireEvent(document, new Event('visibilitychange'));
+        hidden.mockRestore();
+    } else if (event === 'disable') view.rerender(<Harness {...options} enabled={false} />);
+    else if (event === 'revision') view.rerender(<Harness {...options} connectionRevision={1} />);
+    else if (event === 'unmount') view.unmount();
+    else input.emit(event);
+    expect(options.onNoteOff).toHaveBeenCalledWith('pointer:1');
+    expect(options.onNoteOff).toHaveBeenCalledWith('midi:one:1:60');
+    expect(options.onAllNotesOff).toHaveBeenCalledTimes(1);
+    if (event === 'unmount') {
+        act(() => api.press('pointer:1', 65));
+    } else {
+        expect(api.heldNotes).toEqual([]);
+        view.rerender(<Harness {...options} latch={false} />);
+        view.rerender(<Harness {...options} latch />);
+        expect(api.heldNotes).toEqual([]);
+    }
+    expect(noteOn).not.toHaveBeenCalled();
+});
+
+test('invalid latch presses and unmatched releases cannot replace the held note', () => {
+    options.latch = true;
+    mount();
+    act(() => { api.press('pointer:1', 60); api.release('pointer:1'); });
+    act(() => {
+        [-1, 128, NaN, Infinity, 1.5].forEach(value => api.press('pointer:2', value));
+        [-1, 2, NaN, Infinity].forEach(value => api.press('pointer:2', 62, value));
+        api.press('', 62); api.press(' ', 62);
+        api.release('pointer:2');
+        api.press('pointer:2', 62, 0);
+    });
+    input.emit('noteon', note(0, 64));
+    input.emit('noteon', note(1, 64, NaN));
+    input.emit('noteoff', note(2, 60));
+    expect(api.heldNotes).toEqual([60]);
+    expect(options.onNoteOn).toHaveBeenCalledTimes(1);
+    expect(options.onNoteOff).not.toHaveBeenCalled();
+});

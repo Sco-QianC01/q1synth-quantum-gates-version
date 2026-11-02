@@ -1,4 +1,4 @@
-import reducer, { setSynth } from '../synthesis/synthesisSlice';
+import reducer, { setSynth, toggleSelectedParam, moveSelectedParams } from '../synthesis/synthesisSlice';
 import { decodeProject, encodeProject } from './project';
 import { QuantumProgram } from '../quantum/model';
 
@@ -32,6 +32,24 @@ test('stores a stable source for samples appended after startup', () => {
     const changed = { ...state, sample: 6, samples: [...state.samples, 'https://example.com/samples/local.wav'] };
     expect(decodeProject(encodeProject('采样工程', program, [], changed)).synthesis.sampleSource)
         .toBe('https://example.com/samples/local.wav');
+});
+test('round trips parameters moved between legacy axis groups', () => {
+    const selected = reducer(state, toggleSelectedParam('n'));
+    const moved = reducer(selected, moveSelectedParams('yParams'));
+    const restored = decodeProject(encodeProject('参数分组', program, [], moved));
+    expect(restored.synthesis.params.xParams.some(param => param.id === 'n')).toBe(false);
+    expect(restored.synthesis.params.yParams.find(param => param.id === 'n')?.values)
+        .toEqual(moved.params.yParams.find(param => param.id === 'n')?.values);
+});
+test('new rotations and reset settings round trip while older projects retain defaults', () => {
+    const rotated = { ...program, qubits: [{ ...program.qubits[0], rotation: [0, 1, 0, 0] as [number, number, number, number] }] };
+    const data = JSON.parse(encodeProject('旋转工程', rotated, [], { ...state, resetAfterMeasure: false }));
+    expect(decodeProject(JSON.stringify(data)).program.qubits[0].rotation).toEqual([0, 1, 0, 0]);
+    expect(decodeProject(JSON.stringify(data)).synthesis.resetAfterMeasure).toBe(false);
+    delete data.synthesis.resetAfterMeasure;
+    expect(decodeProject(JSON.stringify(data)).synthesis.resetAfterMeasure).toBe(true);
+    data.program.qubits[0].rotation = [1, 1, 1, 1];
+    expect(() => decodeProject(JSON.stringify(data))).toThrow();
 });
 test.each([
     (data: any) => { data.routes[0].qubit = 'missing'; },

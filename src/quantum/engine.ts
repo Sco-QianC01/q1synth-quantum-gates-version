@@ -2,6 +2,7 @@
 import QuantumCircuit from 'quantum-circuit/dist/quantum-circuit.min.js';
 import type { QuantumGate, QuantumProgram, QuantumResult } from './model';
 import { validateQuantumProgram } from './model';
+import { rotationToU3 } from './rotation';
 export { validateQuantumProgram } from './model';
 export type { QuantumGate, QuantumQubit, QuantumOperation, QuantumProgram, QuantumResult } from './model';
 
@@ -34,6 +35,11 @@ function createCircuit(program: QuantumProgram): QuantumCircuit {
                 params: { [operation.gate === 'Rz' ? 'phi' : 'theta']: operation.angle as number },
             } : undefined,
         );
+    });
+    program.qubits.forEach((qubit, wire) => {
+        if (qubit.rotation) circuit.addGate('u3', program.gates.length + 1, wire, {
+            params: rotationToU3(qubit.rotation),
+        });
     });
     circuit.run();
     return circuit;

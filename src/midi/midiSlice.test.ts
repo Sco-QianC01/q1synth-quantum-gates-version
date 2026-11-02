@@ -2,7 +2,7 @@ import { configureStore } from '@reduxjs/toolkit';
 import { EventEmitter } from 'events';
 import { WebMidi } from 'webmidi';
 import midiReducer, {
-  connectMidi, enableMidi, getMidiConnectionRevision, setActiveInput,
+  connectMidi, enableMidi, getMidiConnectionRevision, getMidiError, setActiveInput,
 } from './midiSlice';
 
 jest.mock('webmidi', () => {
@@ -133,6 +133,8 @@ test.each(['resolve', 'reject'])('unmount during pending enable ignores %s', asy
   const store = makeStore();
   const dispatch = jest.spyOn(store, 'dispatch');
   const cleanup = mount(store);
+  // connectMidi dispatches a read-only thunk to identify this store's middleware owner.
+  dispatch.mockClear();
   cleanup();
   if (outcome === 'resolve') resolve();
   else reject(new Error('permission denied'));
@@ -190,4 +192,175 @@ test('enable failure clears stale devices and selection', async () => {
     isEnabled: false, inputs: [], activeInputID: '',
   });
   error.mockRestore();
+});
+
+test('manual retry after mounted denial installs topology listeners exactly once', async () => {
+  const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+  const store = makeStore();
+  const external = jest.fn();
+  midi.addListener('connected', external);
+  midi.enable.mockRejectedValueOnce(new DOMException('Permission denied', 'NotAllowedError'));
+  const first = mount(store);
+  const second = mount(store);
+  await flush();
+  expect(midi.listenerCount('disconnected')).toBe(0);
+  await Promise.all([
+    store.dispatch(enableMidi() as any),
+    store.dispatch(enableMidi() as any),
+  ]);
+  expect(midi.enable).toHaveBeenCalledTimes(2);
+  expect(midi.listenerCount('connected')).toBe(2);
+  expect(midi.listenerCount('disconnected')).toBe(1);
+  await store.dispatch(enableMidi() as any);
+  expect(midi.listenerCount('connected')).toBe(2);
+  expect(midi.listenerCount('disconnected')).toBe(1);
+  let revision = store.getState().midi.connectionRevision!;
+  ports('connected', [input('retry')]);
+  expect(store.getState().midi.activeInputID).toBe('retry');
+  expect(store.getState().midi.connectionRevision).toBe(++revision);
+  first();
+  ports('disconnected', []);
+  expect(store.getState().midi.activeInputID).toBe('');
+  expect(store.getState().midi.connectionRevision).toBe(++revision);
+  second();
+  const before = store.getState();
+  ports('connected', [input('external-only')]);
+  expect(store.getState()).toBe(before);
+  expect(external).toHaveBeenCalledTimes(2);
+  expect(midi.listenerCount('connected')).toBe(1);
+  midi.removeListener('connected', external);
+  log.mockRestore();
+});
+
+test.each(['NotAllowedError', 'SecurityError', 'NetworkError'])(
+  'reports %s and clears the error on successful manual retry', async name => {
+    const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const store = makeStore();
+    midi.enable.mockRejectedValueOnce(new DOMException('MIDI unavailable', name));
+    mount(store);
+    await flush();
+    expect(getMidiError(store.getState() as any)).toBe(
+      name === 'NetworkError' ? 'connection' : 'denied');
+    expect(store.getState().midi.isEnabled).toBe(false);
+    await store.dispatch(enableMidi() as any);
+    expect(store.getState().midi.isEnabled).toBe(true);
+    expect(getMidiError(store.getState() as any)).toBeNull();
+    log.mockRestore();
+  });
+
+test('unsupported MIDI clears stale selection and can retry if support becomes available', async () => {
+  Object.defineProperty(navigator, 'requestMIDIAccess', {
+    configurable: true, value: undefined,
+  });
+  const store = makeStore();
+  store.dispatch(setActiveInput('stale'));
+  mount(store);
+  await flush();
+  expect(store.getState().midi).toMatchObject({
+    isEnabled: false, error: 'unsupported', inputs: [], activeInputID: '',
+  });
+  await store.dispatch(enableMidi() as any);
+  expect(getMidiError(store.getState() as any)).toBe('unsupported');
+  expect(midi.enable).not.toHaveBeenCalled();
+  Object.defineProperty(navigator, 'requestMIDIAccess', {
+    configurable: true, value: jest.fn(),
+  });
+  await store.dispatch(enableMidi() as any);
+  expect(getMidiError(store.getState() as any)).toBeNull();
+  ports('connected', [input('supported')]);
+  expect(store.getState().midi.activeInputID).toBe('supported');
+  expect(midi.listenerCount('connected')).toBe(1);
+});
+
+test('unmounted compatibility thunk reports denial and unsupported status without listeners', async () => {
+  const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+  const store = makeStore();
+  expect(getMidiError({ midi: { isEnabled: false } } as any)).toBeNull();
+  midi.enable.mockRejectedValueOnce(new DOMException('Denied', 'NotAllowedError'));
+  await store.dispatch(enableMidi() as any);
+  expect(getMidiError(store.getState() as any)).toBe('denied');
+  Object.defineProperty(navigator, 'requestMIDIAccess', {
+    configurable: true, value: undefined,
+  });
+  await store.dispatch(enableMidi() as any);
+  expect(getMidiError(store.getState() as any)).toBe('unsupported');
+  Object.defineProperty(navigator, 'requestMIDIAccess', {
+    configurable: true, value: jest.fn(),
+  });
+  await store.dispatch(enableMidi() as any);
+  expect(getMidiError(store.getState() as any)).toBeNull();
+  expect(midi.listenerCount('connected')).toBe(0);
+  log.mockRestore();
+});
+
+test.each(['resolve', 'reject'])('unmount during manual retry ignores late %s', async outcome => {
+  const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+  const store = makeStore();
+  midi.enable.mockRejectedValueOnce(new DOMException('Denied', 'NotAllowedError'));
+  const cleanup = mount(store);
+  await flush();
+  let finish!: () => void;
+  let fail!: (error: Error) => void;
+  midi.enable.mockImplementationOnce(() => new Promise<void>((resolve, reject) => {
+    finish = () => { midi.enabled = true; resolve(); };
+    fail = reject;
+  }));
+  const pending = store.dispatch(enableMidi() as any);
+  cleanup();
+  const before = store.getState();
+  if (outcome === 'resolve') finish();
+  else fail(new Error('retry failed'));
+  await pending;
+  expect(store.getState()).toBe(before);
+  expect(midi.listenerCount('connected')).toBe(0);
+  log.mockRestore();
+});
+
+test('pending retry remount installs listeners only for the new mounted owner', async () => {
+  const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+  const store = makeStore();
+  midi.enable.mockRejectedValueOnce(new DOMException('Denied', 'NotAllowedError'));
+  const cleanup = mount(store);
+  await flush();
+  let finish!: () => void;
+  midi.enable.mockImplementationOnce(() => new Promise<void>(resolve => {
+    finish = () => { midi.enabled = true; resolve(); };
+  }));
+  const retry = store.dispatch(enableMidi() as any);
+  cleanup();
+  mount(store);
+  const revision = store.getState().midi.connectionRevision!;
+  finish();
+  await retry;
+  await flush();
+  expect(store.getState().midi.connectionRevision).toBe(revision + 1);
+  expect(midi.listenerCount('connected')).toBe(1);
+  ports('connected', [input('new-owner')]);
+  expect(store.getState().midi.activeInputID).toBe('new-owner');
+  log.mockRestore();
+});
+
+test('different stores retry and own topology listeners independently', async () => {
+  const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+  const first = makeStore();
+  const second = makeStore();
+  midi.enable.mockRejectedValueOnce(new DOMException('Denied', 'NotAllowedError'));
+  const releaseFirst = mount(first);
+  mount(second);
+  await flush();
+  expect(midi.enable).toHaveBeenCalledTimes(1);
+  await first.dispatch(enableMidi() as any);
+  expect(first.getState().midi.isEnabled).toBe(true);
+  expect(getMidiError(second.getState() as any)).toBe('denied');
+  expect(midi.listenerCount('connected')).toBe(1);
+  await second.dispatch(enableMidi() as any);
+  expect(getMidiError(second.getState() as any)).toBeNull();
+  expect(midi.listenerCount('connected')).toBe(2);
+  releaseFirst();
+  const before = first.getState();
+  ports('connected', [input('second-only')]);
+  expect(first.getState()).toBe(before);
+  expect(second.getState().midi.activeInputID).toBe('second-only');
+  expect(midi.listenerCount('connected')).toBe(1);
+  log.mockRestore();
 });

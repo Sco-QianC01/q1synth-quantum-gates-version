@@ -9,6 +9,7 @@ export interface PerformanceInputOptions {
     onNoteOff: (id: string) => void;
     onAllNotesOff: () => void;
     enabled?: boolean;
+    latch?: boolean;
 }
 
 const codes = [
@@ -27,7 +28,8 @@ function editable(target: EventTarget | null) {
 }
 
 /** Velocity is 0..1. Callers own unique IDs; reserve "keyboard:" and "midi:" for this hook.
- * heldNotes contains unique sounding pitches, including pedal-sustained notes.
+ * latch defaults to false; only the latest played note is held after release.
+ * heldNotes contains unique sounding pitches, including pedal-sustained and latched notes.
  */
 export function usePerformanceInput(options: PerformanceInputOptions) {
     const { inputId, connectionRevision, enabled = true } = options;
@@ -38,6 +40,8 @@ export function usePerformanceInput(options: PerformanceInputOptions) {
     const keys = useRef(new Set<string>());
     const pedals = useRef(new Set<number>());
     const sustained = useRef(new Map<string, number>());
+    const physical = useRef(new Set<string>());
+    const latched = useRef<string>();
     const [heldNotes, setHeldNotes] = useState<number[]>([]);
 
     const refresh = useCallback(() => {
@@ -46,12 +50,19 @@ export function usePerformanceInput(options: PerformanceInputOptions) {
         }
     }, []);
 
-    const release = useCallback((id: string) => {
+    const stop = useCallback((id: string) => {
         sustained.current.delete(id);
+        if (latched.current === id) latched.current = undefined;
         if (!notes.current.delete(id)) return;
         refresh();
         current.current.onNoteOff(id);
     }, [refresh]);
+
+    const release = useCallback((id: string) => {
+        physical.current.delete(id);
+        if ((current.current.latch && latched.current === id) || sustained.current.has(id)) return;
+        stop(id);
+    }, [stop]);
 
     const press = useCallback((id: string, note: number, velocity = 1) => {
         if (!mounted.current || current.current.enabled === false ||
@@ -61,11 +72,25 @@ export function usePerformanceInput(options: PerformanceInputOptions) {
             release(id);
             return;
         }
-        release(id);
+        const previous = latched.current;
+        if (previous !== undefined && previous !== id) {
+            latched.current = undefined;
+            if (!physical.current.has(previous) && !sustained.current.has(previous)) stop(previous);
+        }
+        stop(id);
+        physical.current.add(id);
+        if (current.current.latch) latched.current = id;
         notes.current.set(id, note);
         refresh();
         current.current.onNoteOn(id, note, velocity);
-    }, [refresh, release]);
+    }, [refresh, release, stop]);
+
+    useLayoutEffect(() => {
+        if (options.latch || latched.current === undefined) return;
+        const id = latched.current;
+        latched.current = undefined;
+        if (!physical.current.has(id) && !sustained.current.has(id)) stop(id);
+    }, [options.latch, stop]);
 
     const releaseAll = useCallback(() => {
         const ids = Array.from(notes.current.keys());
@@ -73,6 +98,8 @@ export function usePerformanceInput(options: PerformanceInputOptions) {
         keys.current.clear();
         pedals.current.clear();
         sustained.current.clear();
+        physical.current.clear();
+        latched.current = undefined;
         refresh();
         ids.forEach(id => current.current.onNoteOff(id));
         current.current.onAllNotesOff();
@@ -115,9 +142,8 @@ export function usePerformanceInput(options: PerformanceInputOptions) {
             const id = midiId(channel, event.note.number);
             if (pedals.current.has(channel) && notes.current.has(id)) {
                 sustained.current.set(id, channel);
-            } else {
-                release(id);
             }
+            release(id);
         };
         const noteOn = (event: NoteMessageEvent) => {
             const channel = event.message?.channel ?? event.channel;
@@ -141,7 +167,10 @@ export function usePerformanceInput(options: PerformanceInputOptions) {
                 else {
                     pedals.current.delete(channel);
                     sustained.current.forEach((heldChannel, id) => {
-                        if (heldChannel === channel) release(id);
+                        if (heldChannel === channel) {
+                            sustained.current.delete(id);
+                            if (!physical.current.has(id)) release(id);
+                        }
                     });
                 }
             }
