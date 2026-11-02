@@ -1,16 +1,19 @@
-import { createSlice, PayloadAction } from '@reduxjs/toolkit';
-import { RootState } from '../app/store';
+import { createAction, createSlice, nanoid, PayloadAction } from '@reduxjs/toolkit';
+import type { AppThunk, RootState } from '../app/store';
 import { synthesisParams, genericParams, effectParams } from './params';
-import { blendBetweenValues, mapToRange, roundToNearestX } from '../functions/utils';
-import sound from './sound';
-import { gain } from './global';
-import { getGateHistory } from '../features/sidePanel/SidePanel';
-
-
 
 // These should remain in sync
 export type SynthType = 'fm' | 'granular' | 'subtractive'
 export const synthTypes = ['fm', 'granular', 'subtractive']
+
+export type GateName = 'X' | 'Y' | 'Z' | 'Rx' | 'Ry' | 'Rz' | 'H' | 'T' | 'S'
+export const gateNames: GateName[] = ['X', 'Y', 'Z', 'Rx', 'Ry', 'Rz', 'H', 'T', 'S']
+
+export interface GateOperation {
+    id: string
+    gate: GateName
+    value: number
+}
 
 export interface Param {
     type: string
@@ -32,10 +35,12 @@ export interface SynthesisState {
     synth: SynthType
     disabled: boolean
     qubit: Coordinates
+    gates: GateOperation[]
     params: {[key: string]: Param[]}
     measureTime: number
     sample: number
     samples: string[]
+    sampleError: boolean
 }
 
 const initialSynth = 'fm'
@@ -48,6 +53,7 @@ const initialState: SynthesisState = {
         y: 0,
         z: 0
     },
+    gates: [],
     measureTime: 5,
     params: {
         xParams: genericParams,
@@ -71,6 +77,7 @@ const initialState: SynthesisState = {
 
     },
     sample: 0,
+    sampleError: false,
     samples: [
         'https://tonejs.github.io/audio/berklee/arpeggio3crazy.mp3',
         'https://tonejs.github.io/audio/berklee/taps_1c.mp3',
@@ -86,22 +93,20 @@ export const synthesisSlice = createSlice({
     initialState,
     reducers: {
         setSynth: (state, action: PayloadAction<SynthType>) => {
+            if (!synthTypes.includes(action.payload)) return;
             state.synth = action.payload;
             state.params.xParams = genericParams;
             state.params.yParams = synthesisParams[action.payload];
             state.params.zParams = effectParams;
-            sound.setType(action.payload);
         },
         setParam: (state, action: PayloadAction<{id: string, valuesI: number, value: number}>) => {
             const { id, valuesI, value } = action.payload;
             const params = [...Object.values(state.params).flat()];
             
             const param = params.find(p => p.id === id)
-            param && (param.values[valuesI] = value);
-
-            param?.id === 'volume' && gain.gain.rampTo(mapToRange(value, 0, 1, 0, 4), 0.1);
-
-            sound.mutate(formatSynthParams(state.params, state.qubit));
+            if (!param || !Number.isInteger(valuesI) || valuesI < 0 ||
+                valuesI >= param.values.length || !Number.isFinite(value)) return;
+            param.values[valuesI] = Math.max(0, Math.min(1, value));
         },
         toggleSelectedParam: (state, action: PayloadAction<string>) => {
             const id = action.payload
@@ -125,16 +130,20 @@ export const synthesisSlice = createSlice({
             ];
         },
         setQubit: (state, action: PayloadAction<Coordinates>) => {
-            state.qubit = action.payload;
-            sound.mutate(formatSynthParams(state.params, state.qubit));
+            if (!action.payload || !(['x', 'y', 'z'] as const).every(
+                axis => Number.isFinite(action.payload[axis])
+            )) return;
+            state.qubit = {
+                x: Math.max(-1, Math.min(1, action.payload.x)),
+                y: Math.max(-1, Math.min(1, action.payload.y)),
+                z: Math.max(-1, Math.min(1, action.payload.z)),
+            };
         },
-        setQubitAxis: (state, action: PayloadAction<{axis: any, value: number}>) => {
+        setQubitAxis: (state, action: PayloadAction<{axis: keyof Coordinates, value: number}>) => {
             if(state.disabled) return;
             const { axis, value } = action.payload;
-            axis === 'x' && (state.qubit.x = value);
-            axis === 'y' && (state.qubit.y = value);
-            axis === 'z' && (state.qubit.z = value);
-            sound.mutate(formatSynthParams(state.params, state.qubit));
+            if (!['x', 'y', 'z'].includes(axis) || !Number.isFinite(value)) return;
+            state.qubit[axis] = Math.max(-1, Math.min(1, value));
         },
         incrementQubitBy: (state, action: PayloadAction<Coordinates>) => {
             const { x, y, z } = action.payload;
@@ -142,86 +151,40 @@ export const synthesisSlice = createSlice({
             state.qubit.y += y
             state.qubit.z += z
         },
-        play: (state) => {
-            // 获取当前的量子门历史
-            const history = getGateHistory();
-
-            // 先复制原有的 qubit 对象以避免修改原始数据
-            const updatedQubit = { ...state.qubit };
-
-            // 遍历 history，根据不同的门类型更新 updatedQubit
-            history.forEach(item => {
-                switch (item.gate) {
-                    case 'X':
-                        updatedQubit.x = 1 - updatedQubit.x;
-                        break;
-                    case 'Y':
-                        updatedQubit.x = 1 - updatedQubit.x;
-                        updatedQubit.y = (1 + updatedQubit.y)%2;
-                        break;
-                    case 'Z':
-                        updatedQubit.y = (1 + updatedQubit.y)%2;
-                        break;
-                    case 'Rx':
-                        if (item.value !== undefined) {
-                            updatedQubit.x = (updatedQubit.x + item.value)%1;
-                        }
-                        break;
-                    case 'Ry':
-                        if (item.value !== undefined) {
-                            updatedQubit.x = (updatedQubit.x + item.value)%1;
-                            updatedQubit.y = (updatedQubit.y + item.value)%2;
-                        }
-                        break;
-                    case 'Rz':
-                        if (item.value !== undefined) {
-                            updatedQubit.y = (updatedQubit.y + item.value)%2;
-                        }
-                        break;
-                    case 'H':
-                        updatedQubit.x = 0.5;
-                        updatedQubit.y = (1 + updatedQubit.y)%2;
-                        break;
-                    case 'T':
-                        updatedQubit.y = (0.25 + updatedQubit.y)%2;
-                        break;
-                    case 'S':
-                        updatedQubit.y = (0.5 + updatedQubit.y)%2;
-                        break;
-                    default:
-                        console.warn(`Unknown gate: ${item.gate}`);
-                }
-        });
-
-        // 使用修改后的 qubit 值来播放声音
-        sound.on(formatSynthParams(state.params, updatedQubit));
-
-        // 输出更新后的 qubit 对象，查看调试信息
-        console.log('Updated Qubit:', updatedQubit);
+        addGate: {
+            reducer: (state, action: PayloadAction<GateOperation>) => {
+                if (gateNames.includes(action.payload.gate)) state.gates.push(action.payload);
+            },
+            prepare: (gate: GateName) => ({ payload: { id: nanoid(), gate, value: 0.5 } }),
         },
-        stop: () => sound.off(),
-        randomise: (state) => {
+        removeGate: (state, action: PayloadAction<string>) => {
+            state.gates = state.gates.filter(gate => gate.id !== action.payload);
+        },
+        setGateValue: (state, action: PayloadAction<{id: string, value: number}>) => {
+            const gate = state.gates.find(item => item.id === action.payload.id);
+            if (gate && Number.isFinite(action.payload.value)) {
+                gate.value = Math.max(0, Math.min(1, action.payload.value));
+            }
+        },
+        setRandomisedParams: (state, action: PayloadAction<Array<{id: string, values: number[]}>>) => {
             const { xParams, yParams, zParams } = state.params;
-            [...xParams, ...yParams, ...zParams].forEach((param: Param) => {
-                if(['高切', '低切', '增益'].includes(param.type)) return;
-
-                param.values = param.values.map(() => Math.random())
-            })
-
-            sound.mutate(formatSynthParams(state.params, state.qubit));
-        },
-        collapseSynth: (state, action: PayloadAction<Coordinates>) => {
-            sound.collapse(
-                formatSynthParams(state.params, state.qubit),
-                formatSynthParams(state.params, action.payload),
-                state.measureTime
-            )
+            const params = [...xParams, ...yParams, ...zParams];
+            action.payload.forEach(({id, values}) => {
+                const param = params.find(item => item.id === id);
+                if (param) param.values = values;
+            });
         },
         loadState: (state, action: PayloadAction<SynthesisState>) => {
-            const { synth, params, sample, samples, measureTime } = action.payload;
+            const { synth, params, sample, measureTime } = action.payload || {};
+            if (!synthTypes.includes(synth) || !params || typeof params !== 'object' ||
+                Object.values(params).some(group => !Array.isArray(group) || group.some(param =>
+                    !param || typeof param.id !== 'string' || typeof param.type !== 'string' ||
+                    !Number.isFinite(param.min) || !Number.isFinite(param.max) || !Number.isFinite(param.step) ||
+                    !Array.isArray(param.values) || param.values.length === 0 ||
+                    param.values.some(value => !Number.isFinite(value) || value < 0 || value > 1)
+                ))) return;
             
             state.synth = synth;
-            sound.setType(synth);
             
             state.params = {
                 ...state.params,
@@ -230,30 +193,42 @@ export const synthesisSlice = createSlice({
                     ...state.params.globalParams,
                 ]
             }
-            state.measureTime = measureTime || 5;
+            if (Number.isFinite(measureTime) && measureTime > 0) state.measureTime = measureTime;
             
-            state.sample = sample;
-            samples[sample] && sound.setBuffer(samples[sample]);
-            
-            sound.mutate(formatSynthParams(state.params, state.qubit));
+            if (Number.isInteger(sample) && sample >= 0 && sample < state.samples.length) state.sample = sample;
+            if (Array.isArray(action.payload.gates)) {
+                const ids = new Set<string>();
+                state.gates = action.payload.gates.filter(gate => {
+                    if (!gate || typeof gate.id !== 'string' || !gate.id || ids.has(gate.id) ||
+                        !gateNames.includes(gate.gate) || !Number.isFinite(gate.value)) return false;
+                    ids.add(gate.id);
+                    return true;
+                }).map(gate => ({ ...gate, value: Math.max(0, Math.min(1, gate.value)) }));
+            }
         },
         setDisabled: (state, action: PayloadAction<boolean>) => {
             state.disabled = action.payload;
         },
         setSample: (state, action: PayloadAction<number>) => {
+            if (!Number.isInteger(action.payload) || action.payload < 0 ||
+                action.payload >= state.samples.length) return;
             state.sample = action.payload;
         },
         updateSamples: (state, action: PayloadAction<string[]>) => {
-            state.samples = [...state.samples, ...action.payload];
+            state.samples = Array.from(new Set([...state.samples, ...action.payload.filter(url => typeof url === 'string')]));
+        },
+        setSampleError: (state, action: PayloadAction<boolean>) => {
+            state.sampleError = action.payload;
         },
         setMeasureTime: (state, action: PayloadAction<number>) => {
-            state.measureTime = action.payload;
+            if (Number.isFinite(action.payload) && action.payload > 0) state.measureTime = action.payload;
         }
     }
 });
 
 export const getSynth = (state: RootState) => state.synthesis.synth;
 export const getSample = (state: RootState) => state.synthesis.sample;
+export const getSampleError = (state: RootState) => state.synthesis.sampleError;
 export const getSamples = (state: RootState) => state.synthesis.samples;
 export const getXParams = (state: RootState) => state.synthesis.params.xParams;
 export const getYParams = (state: RootState) => state.synthesis.params.yParams;
@@ -262,6 +237,7 @@ export const getGlobalParams = (state: RootState) => state.synthesis.params.glob
 export const getEnvParams = (state: RootState) => state.synthesis.params.envParams;
 export const getModEnvParams = (state: RootState) => state.synthesis.params.modEnvParams;
 export const getQubit = (state: RootState) => state.synthesis.qubit;
+export const getGates = (state: RootState) => state.synthesis.gates;
 export const getDisabled = (state: RootState) => state.synthesis.disabled;
 export const getMeasureTime = (state: RootState) => state.synthesis.measureTime;
 export const getState = (state: RootState) : SynthesisState => {
@@ -274,68 +250,30 @@ export const {
     setQubit,
     setQubitAxis,
     incrementQubitBy,
-    play,
-    stop,
-    collapseSynth,
-    randomise,
+    addGate,
+    removeGate,
+    setGateValue,
+    setRandomisedParams,
     loadState,
     setDisabled,
     toggleSelectedParam,
     moveSelectedParams,
     setSample,
+    setSampleError,
     updateSamples,
     setMeasureTime
 } = synthesisSlice.actions;
 
+export const play = createAction('synthesis/play');
+export const stop = createAction('synthesis/stop');
+export const collapseSynth = createAction<Coordinates>('synthesis/collapseSynth');
 
-
-/**
- * Any final scaling of the param value should be done here
-**/
-function sanitiseParam(key: string, value: number) {
-    switch(key) {
-        case '音符':
-            // TODO: add in more scales?
-            return [0,2,3,5,7,9,10,12][Math.floor(value)] + 36
-        default:
-            return value;
-    }
-}
-
-/**
- * Calculate a synth param based on the qubit position
-**/
-function calculateParamValue(param: Param, angle: number) {
-    const { values } = param;
-    const interpolated = blendBetweenValues(angle, values, [0, 180])
-    const scaled = mapToRange(interpolated, 0, 1, param.min, param.max);
-    const rounded = param.step ? roundToNearestX(scaled, param.step) : Math.round(scaled * 100) / 100;
-    const sanitised = sanitiseParam(param.type, rounded);
-    return {id: param.id, value: sanitised}
-}
-
-/**
- * Format synth params into the shape required by CtSynths package
-**/
-function formatSynthParams(params: {[key: string]: Param[]}, qubit: Coordinates) {
-    // TODO: these should be calculated via matrices
-    const x = mapToRange(qubit.x, -1, 1, 0, 360);
-    const y = mapToRange(qubit.y, -1, 1, 0, 360);
-    const z = mapToRange(qubit.z, -1, 1, 0, 360);
-    const flattened = [
-        ...params.xParams.map(p => calculateParamValue(p, x)),
-        ...params.yParams.map(p => calculateParamValue(p, y)),
-        ...params.zParams.map(p => calculateParamValue(p, z)),
-        ...params.envParams.map(p => ({id: p.id, value: p.values[0]})),
-        ...params.modEnvParams.map(p => ({id: p.id, value: p.values[0]})),
-    ];
-
-    return Object.values(flattened).reduce((obj, {id, value}) => {
-        return { 
-            ...obj, 
-            [id]: value
-        }; 
-    }, {})
-}
+export const randomise = (): AppThunk => (dispatch, getState) => {
+    const { xParams, yParams, zParams } = getState().synthesis.params;
+    const params = [...xParams, ...yParams, ...zParams]
+        .filter(param => !['高切', '低切', '增益'].includes(param.type))
+        .map(param => ({ id: param.id, values: param.values.map(() => Math.random()) }));
+    dispatch(setRandomisedParams(params));
+};
 
 export default synthesisSlice.reducer;

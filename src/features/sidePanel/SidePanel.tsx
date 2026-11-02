@@ -6,20 +6,18 @@ import { Input } from '../input/Input';
 import { Button } from '../buttons/Button';
 import { Presets } from '../presets/Presets';
 import { getMode, getShouldRecord, setShouldRecord } from '../../data/dataSlice';
-import { SynthType, synthTypes, setSynth, getDisabled, setSample, getSample, getSamples, getMeasureTime, setMeasureTime, getGlobalParams } from '../../synthesis/synthesisSlice';
+import { GateName, gateNames, getGates, addGate, removeGate, setGateValue, SynthType, synthTypes, setSynth, getDisabled, setSample, getSample, getSamples, getMeasureTime, setMeasureTime, getGlobalParams, setQubitAxis } from '../../synthesis/synthesisSlice';
 import { getMidiInputs, setActiveInput, getActiveMidiInput } from '../../midi/midiSlice';
-import { getUseQasm, getBackend, setBackend } from '../../qasm/qasmSlice';
+import { getUseQasm, getQasmStatus, getBackend, setBackend } from '../../qasm/qasmSlice';
 import { getSynth, getEnvParams, getModEnvParams, setParam } from '../../synthesis/synthesisSlice';
-import sound from '../../synthesis/sound';
+import {
+    getQuantumProgram, addQubit, removeQubit, setQubitAngle,
+    addGate as addCircuitGate, removeGate as removeCircuitGate, moveGate as moveCircuitGate,
+} from '../../quantum/quantumSlice';
+import CircuitBoundary from '../circuit/CircuitBoundary';
 import styles from './SidePanel.module.css';
 
-interface GateHistoryItem {
-    gate: string;
-    value?: number; // For gates like rx, ry, rz
-}
-
-// Gate history is defined at the module level so it can be accessed outside the component
-let gateHistory: GateHistoryItem[] = [];
+const CircuitPanel = React.lazy(() => import('../circuit/CircuitPanel'));
 
 export function SidePanel() {
     const dispatch = useAppDispatch();
@@ -29,6 +27,7 @@ export function SidePanel() {
     const midiInputs = useAppSelector(getMidiInputs);
     const activeMidiInput = useAppSelector(getActiveMidiInput);
     const useQasm = useAppSelector(getUseQasm);
+    const qasmConnected = useAppSelector(getQasmStatus);
     const qasmBackend = useAppSelector(getBackend);
     const [active, setActive] = useState(0);
     const [show, setShow] = useState(false);
@@ -39,7 +38,8 @@ export function SidePanel() {
     const synth = useAppSelector(getSynth);
     const sample = useAppSelector(getSample);
     const samples = useAppSelector(getSamples);
-    const [selectedGates, setSelectedGates] = useState<Array<{ gate: string, value: number }>>([]);
+    const selectedGates = useAppSelector(getGates);
+    const quantumProgram = useAppSelector(getQuantumProgram);
 
     useEffect(() => {
         const handleKeyDownRun = (e: KeyboardEvent) => {
@@ -85,62 +85,19 @@ export function SidePanel() {
 
     function handleChangeSample(e: React.ChangeEvent<HTMLSelectElement>) {
         const sampleI = +e.target.value;
-        const url = samples[sampleI];
-
         dispatch(setSample(sampleI));
-        sound.setBuffer(url);
     }
 
-    // Quantum Gates
-    const quantumGates = [
-        'X', 'Y', 'Z',
-        'Rx', 'Ry', 'Rz',
-        'H', 'T', 'S'
-    ];
-
-    // Add the selected gate to both selectedGates and gateHistory
-    function handleGateClick(gate: string) {
-        const gateItem = { gate, value: 0.5 }; // Initialize value for rx, ry, rz gates
-
-        // Update selectedGates
-        setSelectedGates(prev => {
-            const updatedGates = [...prev, gateItem];
-            // Sync gateHistory to only include current selected gates
-            gateHistory = updatedGates.map(gate => ({
-                gate: gate.gate,
-                value: gate.value
-            }));
-            return updatedGates;
-        });
+    function handleGateClick(gate: GateName) {
+        dispatch(addGate(gate));
     }
 
-    // Remove gate from both selectedGates and gateHistory
-    function handleDeleteGate(index: number) {
-        setSelectedGates(prev => {
-            const updatedGates = prev.filter((_, i) => i !== index);
-            // Sync gateHistory to match selectedGates
-            gateHistory = updatedGates.map(gate => ({
-                gate: gate.gate,
-                value: gate.value
-            }));
-            return updatedGates;
-        });
+    function handleDeleteGate(id: string) {
+        dispatch(removeGate(id));
     }
 
-    // Update gate value in both selectedGates and gateHistory
-    function handleSliderChange(index: number, value: number) {
-        setSelectedGates(prev => {
-            const updatedGates = [...prev];
-            updatedGates[index].value = value;
-
-            // Sync gateHistory with updated gate values
-            gateHistory = updatedGates.map(gate => ({
-                gate: gate.gate,
-                value: gate.value
-            }));
-
-            return updatedGates;
-        });
+    function handleSliderChange(id: string, value: number) {
+        dispatch(setGateValue({ id, value }));
     }
 
     return (
@@ -235,11 +192,14 @@ export function SidePanel() {
                             value={activeMidiInput}
                             onChange={handleMidiSelect}
                         />
-                        {useQasm && <Input
-                            title="Qasm Backend"
-                            value={qasmBackend}
-                            onChange={handleBackendInput}
-                        />}
+                        {useQasm && <>
+                            <Input
+                                title="Qasm Backend"
+                                value={qasmBackend}
+                                onChange={handleBackendInput}
+                            />
+                            <p role="status">量子后端：{qasmConnected ? '已连接' : '未连接，使用本地计算'}</p>
+                        </>}
                     </div>
 
                     {/* New Quantum Gate Tab */}
@@ -252,7 +212,7 @@ export function SidePanel() {
 
                         <h2>选择量子门</h2>
                         <div className={styles.gatesGrid}>
-                            {quantumGates.map(gate => (
+                            {gateNames.map(gate => (
                                 <Button
                                     key={gate}
                                     name={gate}
@@ -266,8 +226,8 @@ export function SidePanel() {
                         <h2>已选择量子门</h2>
                         <div className={styles.selectedGatesContainer}>
                             <div className={styles.scrollableContainer}>
-                                {selectedGates.map((selectedGate, index) => (
-                                    <div key={index} className={styles.selectedGateBox}>
+                                {selectedGates.map(selectedGate => (
+                                    <div key={selectedGate.id} className={styles.selectedGateBox}>
                                         <span>{selectedGate.gate}</span>
                                         {['Rx', 'Ry', 'Rz'].includes(selectedGate.gate) && (
                                             <div className={styles.sliderContainer}>
@@ -277,24 +237,39 @@ export function SidePanel() {
                                                     max="1"
                                                     step="0.01"
                                                     value={selectedGate.value}
-                                                    onChange={(e) => handleSliderChange(index, +e.target.value)}
+                                                    onChange={(e) => handleSliderChange(selectedGate.id, +e.target.value)}
                                                 />
                                                 <span>{selectedGate.value.toFixed(2)}</span>
                                             </div>
                                         )}
-                                        <button className={styles.deleteButton} onClick={() => handleDeleteGate(index)}>删除</button>
+                                        <button className={styles.deleteButton} onClick={() => handleDeleteGate(selectedGate.id)}>删除</button>
                                     </div>
                                 ))}
                             </div>
                         </div>
                     </div>
+                    <div className={`${styles.sidePanel__content} ${active === 3 && styles.contentActive}`}>
+                        <button
+                            type="button"
+                            className={`${styles.toggle} ${styles.toggle3} ${active === 3 && styles.toggleActive}`}
+                            onClick={() => handleHideShow(3)}
+                        >电路</button>
+                        {active === 3 && show && <CircuitBoundary><React.Suspense fallback={<p>正在加载电路...</p>}>
+                            <CircuitPanel
+                                program={quantumProgram}
+                                onAddQubit={() => dispatch(addQubit())}
+                                onRemoveQubit={id => dispatch(removeQubit(id))}
+                                onSetAngle={(id, axis, value) => dispatch(setQubitAngle({ id, axis, value }))}
+                                onAddGate={gate => dispatch(addCircuitGate(gate))}
+                                onRemoveGate={id => dispatch(removeCircuitGate(id))}
+                                onMoveGate={(id, direction) => dispatch(moveCircuitGate({ id, direction }))}
+                                onApplyMeasurement={bit => dispatch(setQubitAxis({ axis: 'x', value: bit }))}
+                                canApplyMeasurement={!disabled && selectedGates.length === 0}
+                            />
+                        </React.Suspense></CircuitBoundary>}
+                    </div>
                 </>
             }
         </aside>
     );
-}
-
-// Exporting the function to get the gate history
-export function getGateHistory() {
-    return gateHistory;
 }

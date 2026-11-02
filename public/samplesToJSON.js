@@ -2,6 +2,7 @@ const dirTree = require("directory-tree");
 const fs = require('fs');
 
 // 构建目录树
+fs.mkdirSync("./public/samples", { recursive: true });
 const tree = dirTree("./public/samples");
 
 // 编译函数，递归处理目录树

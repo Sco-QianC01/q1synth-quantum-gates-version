@@ -1,0 +1,15 @@
+.panel { max-height: 70vh; overflow: auto; padding: 12px; color: inherit; }
+.header, .heading, .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.header, .heading { justify-content: space-between; margin-bottom: 8px; }
+.header span { color: #bd7042; font-size: 0.85em; }
+.heading { margin-top: 12px; }
+.row { margin: 6px 0; }
+.row label { display: inline-flex; align-items: center; gap: 4px; }
+.row input { width: 76px; }
+.row select { max-width: 150px; }
+.row button { min-width: 32px; min-height: 32px; cursor: pointer; }
+.row button:disabled, .heading button:disabled { cursor: not-allowed; }
+.heading button { min-width: 32px; min-height: 32px; }
+.gates { padding-left: 24px; }
+.gates li span { flex: 1; overflow-wrap: anywhere; }
+.probabilities { display: flex; gap: 6px 14px; flex-wrap: wrap; margin: 6px 0; }

@@ -1,5 +1,28 @@
 # Q1Synth—Add Quantum Gates
 
+## 开发与验证
+
+本项目以 `.nvmrc` 中的 Node.js 版本及 `package-lock.json` 为依赖基线；
+使用 npm，项目配置会为现有依赖启用兼容模式。旧的 Yarn 锁文件暂时保留，
+不作为当前可复现安装的依据。
+
+```text
+npm ci
+npm run dev
+npm run typecheck
+npm run test:ci
+npm run build
+npm run preview
+```
+
+`dev` 和 `build` 在旧版构建工具进程中启用 OpenSSL 兼容选项。核心播放不要求
+QASM 或 OSC 服务；使用粒子音源时才需要载入所选采样。默认远程采样需要联网，
+也可以在 `public/samples` 中放置本地采样并重新生成或构建。
+可选服务地址可参考 `.env.example` 配置，环境文件不包含凭据。
+主界面仍沿用旧版单量子位门和测量行为。新增电路面板支持 1 至 6 位本地
+计算及单声部试连，尚未实现多声部、完整参数连线或工程保存。
+电路引擎使用的 Quantum Circuit 许可见 `public/quantum-circuit-LICENSE.txt`。
+
 You can try it on the following website: https://q1synth-quantum-gates-version.vercel.app/
 
 ## New Features

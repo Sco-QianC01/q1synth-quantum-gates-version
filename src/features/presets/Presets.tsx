@@ -1,8 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useAppSelector, useAppDispatch } from '../../app/hooks';
 import { getState, loadState, getDisabled } from '../../synthesis/synthesisSlice';
 import { getMidiStatus, getActiveMidiInput } from '../../midi/midiSlice'
-import { WebMidi } from 'webmidi';
+import { WebMidi, ControlChangeMessageEvent } from 'webmidi';
 import { midiMap } from '../../midi/midiMap'
 
 import styles from './Presets.module.css'
@@ -29,26 +29,28 @@ export function Presets() {
         setActivePreset(i)
     }
 
-    const handleLoad = (i: number) => {
+    const handleLoad = useCallback((i: number) => {
         const local = localStorage.getItem('q1synth') || "{}"
         const presets = JSON.parse(local)
         presets[i] && setActivePreset(i);
         presets[i] && dispatch(loadState(presets[i]));
-    }
+    }, [dispatch])
 
     useEffect(() => {
-        midiIsEnabled 
-            && midiInput
-            && WebMidi.getInputById(midiInput).addListener('controlchange', e => {
+        const input = midiIsEnabled && midiInput ? WebMidi.getInputById(midiInput) : null
+        if (!input) return
+        const listener = (e: ControlChangeMessageEvent) => {
                 const { value } = e
                 const { number } = e.controller
                 const map = midiMap(number)
                 const {id} = map
-                if(!map || !value ) return
+                if(!map || typeof value !== 'number' || !Number.isFinite(value) || value <= 0 || disabled) return
                 
                 (number >= 46 && number <= 53) && handleLoad(+id)
-            });
-    }, [midiIsEnabled, midiInput])
+        }
+        input.addListener('controlchange', listener)
+        return () => { input.removeListener('controlchange', listener) }
+    }, [midiIsEnabled, midiInput, disabled, handleLoad])
 
     return (
         <div className={styles.container}>

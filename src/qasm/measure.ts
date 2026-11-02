@@ -9,8 +9,8 @@ import {
     Mode
 } from '../data/dataSlice';
 
-import { incrementQubitBy, stop, play, setDisabled, collapseSynth } from '../synthesis/synthesisSlice';
-import { sendQasm, receiveQasm } from './socket';
+import { incrementQubitBy, stop, setDisabled, collapseSynth } from '../synthesis/synthesisSlice';
+import { sendQasm, receiveQasm, createMeasurementSocket } from './socket';
 
 export interface MeasureArgs {
     x: number 
@@ -44,11 +44,39 @@ function measureWithQasm(
     backend: string
 ) {
     return new Promise((resolve, reject) => {
-        receiveQasm(resolve, reject)
-        sendQasm(x, y, z, backend)
-        window.addEventListener('keydown', e => e.key === 'Escape' && reject())
-        // Time out if it takes more than 10 seconds
-        // setTimeout(() => reject('Couldn\'t talk to quantum computer.'), 200000) // TODO: how long should this be?
+        const socket = createMeasurementSocket()
+        if (!socket) {
+            reject('Qasm backend disconnected.')
+            return
+        }
+        let finished = false
+        const finish = (success: boolean, value?: any) => {
+            if (finished) return
+            finished = true
+            clearTimeout(timeout)
+            window.removeEventListener('keydown', onKeyDown)
+            cleanupResponse()
+            socket.off('connect', onConnect)
+            socket.off('disconnect', onDisconnect)
+            socket.off('connect_error', onError)
+            socket.off('error', onError)
+            socket.disconnect()
+            success ? resolve(value) : reject(value)
+        }
+        const onKeyDown = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') finish(false)
+        }
+        const onConnect = () => sendQasm(x, y, z, backend, socket)
+        const onDisconnect = () => finish(false, 'Qasm backend disconnected.')
+        const onError = (error: any) => finish(false, error)
+        const cleanupResponse = receiveQasm(value => finish(true, value), error => finish(false, error), socket)
+        const timeout = setTimeout(() => finish(false, 'Qasm measurement timed out.'), 10000)
+        window.addEventListener('keydown', onKeyDown)
+        socket.on('connect', onConnect)
+        socket.on('disconnect', onDisconnect)
+        socket.on('connect_error', onError)
+        socket.on('error', onError)
+        socket.connect()
     });
 }
 
@@ -72,7 +100,7 @@ function measure(
 }
 
 export async function handleMeasure(args: MeasureArgs) {
-    const { x, y, z, dur, mode, isFullScreen, destination, storedDestination, useQasm, mintData, backend, shouldRecord, dispatch } = args
+    const { x, y, z, dur, mode, isFullScreen, destination, storedDestination, useQasm, mintData, backend, dispatch } = args
     
     !isFullScreen && dispatch(toggleIsFullScreen());
 

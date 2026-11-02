@@ -39,6 +39,7 @@ function App() {
     
     // enable midi | dispatch state string if exists | connect to python server if exists | send xyz if in ensemble mode
     useEffect(() => {
+        let active = true
         dispatch(enableMidi())
 
         window.qusynth && dispatch(setData(window.qusynth));
@@ -48,16 +49,28 @@ function App() {
             dispatch(setQasmStatus(true))
         }
         
-        useQasm && dispatch(setUseQasm(true));
-        useQasm && connectSocQasm(handleQasmConnection, dispatch);
+        dispatch(setUseQasm(Boolean(useQasm)));
+        const disconnectQasm = useQasm ? connectSocQasm(handleQasmConnection, dispatch) : undefined;
         
-        ensembleMode && connectOsc();
+        const disconnectOsc = ensembleMode ? connectOsc() : undefined;
 
         fetch(origin + '/samples/samples.json')
-            .then(res => res.json())
-            .then(data => {
-                dispatch(updateSamples(data.map((url: string) => origin + url)))
+            .then(res => {
+                if (res.ok === false) throw new Error(`HTTP ${res.status}`)
+                return res.json()
             })
+            .then(data => {
+                if (!Array.isArray(data)) throw new Error('Invalid sample manifest')
+                if (active) dispatch(updateSamples(data.filter(url => typeof url === 'string').map(url => origin + url)))
+            })
+            .catch(error => {
+                if (active) console.warn('Sample manifest unavailable:', error)
+            })
+        return () => {
+            active = false
+            disconnectQasm && disconnectQasm()
+            disconnectOsc && disconnectOsc()
+        }
     }, [dispatch, ensembleMode, useQasm])
 
     // fullscreen handling
@@ -73,10 +86,15 @@ function App() {
         window.addEventListener('keydown', handleFullScreen)
         window.addEventListener('resize', handleResize)
 
-        return () => window.removeEventListener('keydown', handleFullScreen) 
-    });
+        return () => {
+            window.removeEventListener('keydown', handleFullScreen)
+            window.removeEventListener('resize', handleResize)
+        }
+    }, [dispatch, mode]);
 
-    sendXyz(x,y,z,appId)
+    useEffect(() => {
+        sendXyz(x,y,z,appId)
+    }, [x, y, z, appId])
 
     return (
         <div className="App">

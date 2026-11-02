@@ -46,7 +46,8 @@
     background-color: #323232;
     position: absolute;
     top: 0;
-    min-width: 20em;
+    box-sizing: border-box;
+    width: 24em;
     padding: 2em;
     min-height: calc(100% - 4em);
     border-left: 2px solid white;
@@ -126,6 +127,12 @@
 
 .toggle2 {
     top: 15.2em; /* Adjust based on layout */
+}
+
+.toggle3 {
+    top: 21.3em;
+    color: inherit;
+    font: inherit;
 }
 
 

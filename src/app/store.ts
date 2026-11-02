@@ -3,14 +3,18 @@ import dataReducer from '../data/dataSlice';
 import midiReducer from '../midi/midiSlice';
 import qasmReducer from '../qasm/qasmSlice';
 import synthesisReducer from '../synthesis/synthesisSlice';
+import quantumReducer from '../quantum/quantumSlice';
+import { audioMiddleware } from '../synthesis/audioMiddleware';
 
 export const store = configureStore({
     reducer: {
         data: dataReducer,
         midi: midiReducer,
         qasm: qasmReducer,
-        synthesis: synthesisReducer
+        synthesis: synthesisReducer,
+        quantum: quantumReducer
     },
+    middleware: getDefaultMiddleware => getDefaultMiddleware().concat(audioMiddleware),
 });
 
 export type AppDispatch = typeof store.dispatch;

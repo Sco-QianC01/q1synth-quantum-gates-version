@@ -12,6 +12,12 @@
     position: relative;
 }
 
+.error {
+    color: #ffd59b;
+    margin: 1em 0 0;
+    text-align: center;
+}
+
 @media (max-width: 600px) {
     .buttons { width: 100% }
 }

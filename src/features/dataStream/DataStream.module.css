@@ -1,13 +1,15 @@
 .ul {
     position: absolute;
-    right: -40%;
+    left: calc(100% + 1.5em);
     top: 0;
     margin-top: 0;
     list-style: none;
-    padding-left: none;
+    padding-left: 0;
     color: #03A062;
+    font-size: 0.85em;
     height: 100%;
     overflow: hidden;
+    width: max-content;
 }
 
 .item {
@@ -15,13 +17,20 @@
 }
 
 @media (max-width: 786px) {
-    .ul { right: 0 }
+    .ul {
+        position: static;
+        font-size: 1em;
+        height: auto;
+        max-height: 5em;
+        overflow-y: auto;
+        margin: 0;
+    }
 }
 
 .vector {
     display: inline-block;
     padding-right: 0.5em;
-    min-width: 4em;
+    min-width: 3.3em;
     text-align: right;
     user-select: none;
 }
@@ -35,6 +44,6 @@
     text-align: center;
     display: inline-block;
     padding-right: 0.5em;
-    min-width: 4em;
+    min-width: 3.3em;
     user-select: none;
 }

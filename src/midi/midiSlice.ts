@@ -31,12 +31,6 @@ export const midiSlice = createSlice({
       state.inputs = action.payload;
     },
     setActiveInput: (state, action: PayloadAction<string>) => {
-      state.inputs.forEach(({ id }) => {
-        const input = WebMidi.getInputById(id);
-        if (input) {
-          input.removeListener(); // 移除旧的监听器
-        }
-      });
       state.activeInputID = action.payload;
     },
   },

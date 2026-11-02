@@ -3,7 +3,8 @@
   "version": "0.1.0",
   "private": true,
   "engines": {
-    "node": "16.x"
+    "node": "22.23.4",
+    "npm": "10.9.9"
   },
   "dependencies": {
     "@fortawesome/fontawesome-svg-core": "^6.1.1",
@@ -27,6 +28,7 @@
     "lodash": "^4.17.21",
     "osc": "^2.4.3",
     "p5": "^1.4.1",
+    "quantum-circuit": "0.9.251",
     "rc-slider": "^9.7.4",
     "react": "^17.0.2",
     "react-dom": "^17.0.2",
@@ -41,12 +43,16 @@
     "webmidi": "^3.0.14"
   },
   "scripts": {
-    "start": "node public/samplesToJSON.js && react-scripts start",
-    "build": "node public/samplesToJSON.js && react-scripts build",
+    "start": "node public/samplesToJSON.js && node --openssl-legacy-provider ./node_modules/react-scripts/scripts/start.js",
+    "dev": "npm run start",
+    "build": "node public/samplesToJSON.js && node --openssl-legacy-provider ./node_modules/react-scripts/scripts/build.js",
+    "preview": "serve -s build -l tcp://127.0.0.1:3000 --no-clipboard",
+    "typecheck": "tsc --noEmit",
     "test": "react-scripts test",
+    "test:ci": "react-scripts test --watchAll=false --runInBand && node --test scripts/sample-manifest.test.cjs",
     "eject": "react-scripts eject",
     "osc-udp": "node src/osc/socket-to-udp.js",
-    "start-ensemble": "concurrently \"serve -s build -l 3000\" \"yarn osc-udp\""
+    "start-ensemble": "concurrently \"serve -s build -l 3000\" \"npm run osc-udp\""
   },
   "eslintConfig": {
     "extends": "react-app"

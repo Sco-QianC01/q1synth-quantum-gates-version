@@ -1,15 +1,15 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useAppSelector, useAppDispatch } from '../../app/hooks';
 import { Button } from '../buttons/Button';
 import { Qubit } from '../qubit/Qubit';
 import { SliderGroup } from '../sliderGroup/SliderGroup';
-import { WebMidi } from 'webmidi';
+import { WebMidi, ControlChangeMessageEvent } from 'webmidi';
 import { midiMap } from '../../midi/midiMap'
 import { oscSocket } from '../../osc/socket';
 
-import { getIsFullScreen, getMintData, getMode, getDestination, getShouldRecord } from '../../data/dataSlice';
-import { getXParams, getYParams, getZParams, setParam, play, stop, getQubit, randomise, setQubitAxis, getDisabled, setDisabled, getMeasureTime } from '../../synthesis/synthesisSlice';
-import { getBackend, getIsCollapsing, getQasmStatus } from '../../qasm/qasmSlice';
+import { getIsFullScreen, getMintData, getMode, getDestination, getShouldRecord, toggleIsFullScreen } from '../../data/dataSlice';
+import { getXParams, getYParams, getZParams, setParam, play, stop, getQubit, randomise, setQubitAxis, getDisabled, setDisabled, getMeasureTime, getSampleError } from '../../synthesis/synthesisSlice';
+import { getBackend, getIsCollapsing, getQasmStatus, setIsMeasuring, setIsCollapsing } from '../../qasm/qasmSlice';
 import { getMidiStatus, getActiveMidiInput } from '../../midi/midiSlice'
 import { handleMeasure, MeasureArgs } from '../../qasm/measure';
 import { mapToRange } from '../../functions/utils';
@@ -21,6 +21,7 @@ export function Controller() {
     const dispatch = useAppDispatch()
     const mode = useAppSelector(getMode)
     const disabled = useAppSelector(getDisabled)
+    const sampleError = useAppSelector(getSampleError)
     const isFullScreen = useAppSelector(getIsFullScreen)
     const xParams = useAppSelector(getXParams)
     const yParams = useAppSelector(getYParams)
@@ -39,7 +40,12 @@ export function Controller() {
     const [measureButtonRef, setMeasureButtonRef] = useState<HTMLButtonElement | null>()
     const [playButtonRef, setPlayButtonRef] = useState<HTMLButtonElement | null>()
     const [isPlaying, setIsPlaying] = useState(false)
-    const [destination, setDestination] = useState(-1)
+    const [measureError, setMeasureError] = useState(false)
+    const measureInFlight = useRef(false)
+
+    useEffect(() => {
+        if (!disabled) measureInFlight.current = false
+    }, [disabled])
 
     function handleParamChange(id: string, valuesI: number, value: number) {
         dispatch(setParam({id, valuesI, value}))
@@ -50,7 +56,10 @@ export function Controller() {
         isPlaying ? dispatch(stop()) : dispatch(play())
     }
 
-    function handleMeasureClick() {
+    function handleMeasureClick(destination: number | null = null) {
+        if (disabled || measureInFlight.current) return
+        measureInFlight.current = true
+        setMeasureError(false)
         dispatch(setDisabled(true))
         const { x, y, z } = qubit
 
@@ -61,7 +70,7 @@ export function Controller() {
             dur,
             mode,
             isFullScreen,
-            destination: destination > -1 ? destination : null,
+            destination,
             storedDestination,
             useQasm,
             mintData,
@@ -72,46 +81,60 @@ export function Controller() {
 
         isPlaying && dispatch(stop())
         setIsPlaying(false)
-        handleMeasure(measureArgs)
-        setDestination(-1)
+        handleMeasure(measureArgs).catch(error => {
+            measureInFlight.current = false
+            dispatch(stop())
+            dispatch(setDisabled(false))
+            dispatch(setIsMeasuring(false))
+            dispatch(setIsCollapsing(false))
+            if (!isFullScreen && mode !== 'presentation') dispatch(toggleIsFullScreen())
+            setMeasureError(true)
+            console.error('Measurement failed:', error)
+        })
     }
     
     useEffect(() => {
-        midiIsEnabled 
-            && midiInput
-            && WebMidi.getInputById(midiInput).addListener('controlchange', e => {
+        const input = midiIsEnabled && midiInput ? WebMidi.getInputById(midiInput) : null
+        if (!input) return
+        const listener = (e: ControlChangeMessageEvent) => {
                 const { value } = e
                 const { number } = e.controller
                 const map = midiMap(number)
                 const {id, valuesI } = map
-                if(!map || !value) return
+                if (!map || typeof value !== 'number' || !Number.isFinite(value)) return
 
                 // Qubit
-                if(number <= 3) return dispatch(setQubitAxis({axis: id, value: mapToRange(+value, 0, 1, -1, 1)}))
+                if(number <= 3 && (id === 'x' || id === 'y' || id === 'z')) return dispatch(setQubitAxis({axis: id, value: mapToRange(+value, 0, 1, -1, 1)}))
                 // Params
                 if(number <= 45) return dispatch(setParam({id, valuesI: valuesI || 0, value: +value}))
+                if(id === 'volume') return dispatch(setParam({id, valuesI: valuesI || 0, value: +value}))
                 // Actions
+                if (value <= 0 || disabled) return
                 if(id === 'play') return playButtonRef?.click()
                 if(id === 'measure') return measureButtonRef?.click()
                 if(id === 'randomise') return dispatch(randomise());
                 if(id === 'config') return document.getElementById('config')?.click()
-                if(id === 'volume') return dispatch(setParam({id, valuesI: valuesI || 0, value: +value}))
-            });
-        
-            oscSocket.on('message', (message: {address: string, args: {type: string, value: number}[]}) => {
+        }
+        input.addListener('controlchange', listener)
+        return () => { input.removeListener('controlchange', listener) }
+    }, [midiIsEnabled, midiInput, playButtonRef, measureButtonRef, disabled, dispatch])
+
+    useEffect(() => {
+            const listener = (message: {address: string, args: {type: string, value: number}[]}) => {
+                if (!message || typeof message.address !== 'string') return
                 const {address, args} = message
                 const id = address.split('/')[2]
                 const action = address.split('/')[3]
                 if(+id !== +appId || action !== 'meas') return
-            
-                const destination: number = (+args[0]?.value || 0);
-            
-                if([0,1].includes(destination)) {
-                    setDestination(destination)
-                    measureButtonRef?.click()
+
+                const destination = args?.[0]?.value
+                if ((destination === 0 || destination === 1) && measureButtonRef && !measureButtonRef.disabled && !disabled) {
+                    handleMeasureClick(destination)
                 }
-            })
-    }, [midiIsEnabled, midiInput])
+            }
+            oscSocket.on('message', listener)
+            return () => { oscSocket.removeListener('message', listener) }
+    })
     
     return (
         <>
@@ -152,12 +175,14 @@ export function Controller() {
                 <Button 
                     name="测量"
                     activeName="测量"
-                    onClick={handleMeasureClick}
+                    onClick={() => handleMeasureClick()}
                     isActive={isCollapsing}
                     disabled={disabled}
                     setButtonRef={setMeasureButtonRef}
                 />
             </div>
+            {sampleError && <p className={styles.error} role="alert">采样加载失败，请选择其他采样。</p>}
+            {measureError && <p className={styles.error} role="alert">测量失败，请重试。</p>}
         
         </>
     )

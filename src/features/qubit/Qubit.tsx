@@ -1,4 +1,4 @@
-import { useState, useRef, MouseEvent, TouchEvent } from 'react'
+import { useState, useRef, useEffect, MouseEvent, TouchEvent } from 'react'
 import { ReactP5Wrapper, Sketch } from "react-p5-wrapper";
 import { useAppSelector, useAppDispatch } from '../../app/hooks';
 import { getMode } from '../../data/dataSlice';
@@ -96,6 +96,13 @@ export function Qubit({size = 350} : QubitProps) {
     const isCollapsing = useAppSelector(getIsCollapsing)
 
     const [isClicked, setIsClicked] = useState(false)
+    const [screenWidth, setScreenWidth] = useState(window.innerWidth)
+
+    useEffect(() => {
+        const handleResize = () => setScreenWidth(window.innerWidth)
+        window.addEventListener('resize', handleResize)
+        return () => window.removeEventListener('resize', handleResize)
+    }, [])
 
     const qubitRef = useRef<null | HTMLDivElement>(null)
 
@@ -139,36 +146,38 @@ export function Qubit({size = 350} : QubitProps) {
     }
       
     return (
-        <div 
-            ref={qubitRef}
-            className={styles.container}
-            onMouseDown={() => setIsClicked(true)}
-            onMouseUp={() => setIsClicked(false)}
-            onMouseLeave={() => setIsClicked(false)}
-            onMouseMove={e => handleMove(e, e.clientX, e.clientY)}
-            onTouchStart={() => setIsClicked(true)}
-            onTouchEnd={() => setIsClicked(false)}
-            onTouchMove={e => {
-                const { clientX, clientY } = e.nativeEvent.touches[0]
-                handleMove(e, clientX, clientY)
-            }}
-        >
-            {states.map(({id, label, qubit}) => (
-                <span 
-                    key={id} 
-                    className={`${styles.label} ${styles['label' + id]}`}
-                    onClick={e => handleStateClick(e, qubit)}
-                >
-                    {`|${label}⟩`}
-                </span>
-            ))}
-            <ReactP5Wrapper 
-                sketch={sketch} 
-                x={x * -180}
-                y={y * 180}
-                z={z * 180}
-                size={window.innerWidth < 450 ? window.innerWidth - 100 : size}
-            />
+        <div className={styles.wrapper}>
+            <div
+                ref={qubitRef}
+                className={styles.container}
+                onMouseDown={() => setIsClicked(true)}
+                onMouseUp={() => setIsClicked(false)}
+                onMouseLeave={() => setIsClicked(false)}
+                onMouseMove={e => handleMove(e, e.clientX, e.clientY)}
+                onTouchStart={() => setIsClicked(true)}
+                onTouchEnd={() => setIsClicked(false)}
+                onTouchMove={e => {
+                    const { clientX, clientY } = e.nativeEvent.touches[0]
+                    handleMove(e, clientX, clientY)
+                }}
+            >
+                {states.map(({id, label, qubit}) => (
+                    <span
+                        key={id}
+                        className={`${styles.label} ${styles['label' + id]}`}
+                        onClick={e => handleStateClick(e, qubit)}
+                    >
+                        {`|${label}⟩`}
+                    </span>
+                ))}
+                <ReactP5Wrapper
+                    sketch={sketch}
+                    x={x * -180}
+                    y={y * 180}
+                    z={z * 180}
+                    size={screenWidth < 450 ? Math.max(1, screenWidth - 100) : size}
+                />
+            </div>
             <DataStream />
         </div>
     )
