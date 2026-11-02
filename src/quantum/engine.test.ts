@@ -1,4 +1,4 @@
-import { runCircuit, sampleCircuit, QuantumProgram } from './engine';
+import { runCircuit, sampleCircuit, validateQuantumProgram, QuantumProgram } from './engine';
 
 const qubits = (count: number) => Array.from({ length: count }, (_, index) => ({
     id: `q${index}`, theta: 0, phi: 0, lambda: 0,
@@ -106,4 +106,103 @@ test('rejects invalid programs before execution', () => {
     const duplicate = program(2, []);
     duplicate.qubits[1].id = 'q0';
     expect(() => runCircuit(duplicate)).toThrow();
+});
+
+test('a Bell pair has zero local Bloch radii, while an unentangled spectator stays pure', () => {
+    const result = runCircuit(program(3, [
+        { id: 'h', gate: 'H', target: 'q0' },
+        { id: 'cx', gate: 'CX', control: 'q0', target: 'q1' },
+    ]));
+    result.blochVectors.slice(0, 2).forEach(vector => {
+        expect(vector.x).toBeCloseTo(0, 10);
+        expect(vector.y).toBeCloseTo(0, 10);
+        expect(vector.z).toBeCloseTo(0, 10);
+        expect(vector.radius).toBeCloseTo(0, 7);
+    });
+    expect(result.blochVectors[2]).toEqual({ x: 0, y: 0, z: 1, radius: 1 });
+});
+
+test('the +i state points along positive Y', () => {
+    const result = runCircuit(program(1, [
+        { id: 'h', gate: 'H', target: 'q0' },
+        { id: 's', gate: 'S', target: 'q0' },
+    ]));
+    expect(result.blochVectors[0].x).toBeCloseTo(0, 10);
+    expect(result.blochVectors[0].y).toBeCloseTo(1, 10);
+    expect(result.blochVectors[0].z).toBeCloseTo(0, 10);
+    expect(result.blochVectors[0].radius).toBeCloseTo(1, 7);
+});
+
+test('global phase changes amplitudes but not the reduced Bloch vector', () => {
+    const plain = runCircuit(program(1, [{ id: 'h', gate: 'H', target: 'q0' }]));
+    const phased = runCircuit(program(1, [
+        { id: 'x', gate: 'X', target: 'q0' },
+        { id: 'y', gate: 'Y', target: 'q0' },
+        { id: 'h', gate: 'H', target: 'q0' },
+    ]));
+    expect(phased.amplitudes[0].imaginary).toBeCloseTo(-Math.SQRT1_2, 10);
+    expect(plain.amplitudes[0].real).toBeCloseTo(Math.SQRT1_2, 10);
+    expect(phased.blochVectors).toEqual(plain.blochVectors);
+    expect(phased.probabilities).toEqual(plain.probabilities);
+});
+
+test('joint probabilities stay normalized and Bloch wires follow q0 LSB order', () => {
+    const circuit = program(3, [
+        { id: 'x', gate: 'X', target: 'q0' },
+        { id: 'h', gate: 'H', target: 'q1' },
+    ]);
+    const result = runCircuit(circuit);
+    result.probabilities.forEach((value, index) => {
+        expect(value).toBeCloseTo(index === 1 || index === 3 ? 0.5 : 0, 10);
+    });
+    expect(result.probabilities.reduce((sum, value) => sum + value, 0)).toBeCloseTo(1, 10);
+    expect(result.marginalProbabilities).toEqual([1, 0.5, 0]);
+    expect(result.blochVectors).toEqual([
+        { x: 0, y: 0, z: -1, radius: 1 },
+        { x: 1, y: 0, z: 0, radius: 1 },
+        { x: 0, y: 0, z: 1, radius: 1 },
+    ]);
+});
+
+test('shared program validation accepts the exact ID and gate limits', () => {
+    const id = 'q'.repeat(100);
+    const valid: QuantumProgram = {
+        qubits: [{ id, theta: 0, phi: 0, lambda: 0 }],
+        gates: Array.from({ length: 128 }, (_, i) => ({
+            id: i === 0 ? 'g'.repeat(100) : `g${i}`, gate: 'X', target: id,
+        })),
+    };
+    expect(validateQuantumProgram(valid)).toBe(true);
+    expect(runCircuit(valid).probabilities[0]).toBeCloseTo(1, 10);
+});
+
+test('shared program validation rejects malformed imports before either execution path', () => {
+    const valid = program(2, []);
+    const q = valid.qubits[0];
+    const gate = { id: 'g', gate: 'Rx', target: q.id, angle: 0 };
+    const invalid: unknown[] = [
+        null, undefined, [], {}, { qubits: [], gates: [] },
+        { ...valid, qubits: new Array(2) }, { ...valid, gates: new Array(2) },
+        { ...valid, qubits: [q, { ...q }] },
+        ...['', ' ', 'q'.repeat(101), 1].map(id => ({ ...valid, qubits: [{ ...q, id }] })),
+        ...[NaN, Infinity, -Infinity, '0', null, undefined].map(theta => ({
+            ...valid, qubits: [{ ...q, theta }],
+        })),
+        ...['', ' ', 'g'.repeat(101), null].map(id => ({ ...valid, gates: [{ ...gate, id }] })),
+        { ...valid, gates: [{ ...gate }, { ...gate }] },
+        { ...valid, gates: [{ ...gate, gate: 'unknown' }] },
+        { ...valid, gates: [{ ...gate, target: 'missing' }] },
+        { ...valid, gates: [{ ...gate, control: 'q'.repeat(101) }] },
+        { ...valid, gates: [{ ...gate, control: 'missing' }] },
+        { ...valid, gates: [{ ...gate, gate: 'CX', control: q.id }] },
+        { ...valid, gates: [{ ...gate, gate: 'CZ' }] },
+        ...[NaN, Infinity, '1', null, undefined].map(angle => ({ ...valid, gates: [{ ...gate, angle }] })),
+        { ...valid, gates: [{ ...gate, gate: 'H', angle: NaN }] },
+        { ...valid, gates: Array.from({ length: 129 }, (_, i) => ({ ...gate, id: `g${i}` })) },
+    ];
+    invalid.forEach(value => {
+        expect(validateQuantumProgram(value)).toBe(false);
+        expect(() => runCircuit(value as QuantumProgram)).toThrow();
+        expect(() => sampleCircuit(value as QuantumProgram)).toThrow();
+    });
 });

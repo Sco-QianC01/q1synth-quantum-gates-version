@@ -19,9 +19,16 @@ npm run preview
 QASM 或 OSC 服务；使用粒子音源时才需要载入所选采样。默认远程采样需要联网，
 也可以在 `public/samples` 中放置本地采样并重新生成或构建。
 可选服务地址可参考 `.env.example` 配置，环境文件不包含凭据。
-主界面仍沿用旧版单量子位门和测量行为。新增电路面板支持 1 至 6 位本地
-计算及单声部试连，尚未实现多声部、完整参数连线或工程保存。
+默认打开多量子工作台：1 至 6 位联合态、量子门电路、约化态布洛赫球、
+参数来源与范围、25 键屏幕键盘和八声部演奏。
+音符输入支持计算机键盘及 Web MIDI，包含延音踏板、热插拔与紧急停音。
+工程可保存到浏览器，并以版本 1 JSON 文件导入或导出。
+“经典视图”保留原单量子位界面与八槽位预设；下文的旧英文说明针对经典视图。
+新工作台执行本地状态向量模拟，不通过旧 QASM 或 OSC 路径发送数据。
 电路引擎使用的 Quantum Circuit 许可见 `public/quantum-circuit-LICENSE.txt`。
+
+模块状态和验收边界见 `docs/development-status.md`；设计与实现记录见
+`DESIGN.md` 和 `docs/design/README.md`。
 
 You can try it on the following website: https://q1synth-quantum-gates-version.vercel.app/
 

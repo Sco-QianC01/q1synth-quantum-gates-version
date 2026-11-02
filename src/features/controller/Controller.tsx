@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
+import { useLocation } from 'react-router-dom';
 import { useAppSelector, useAppDispatch } from '../../app/hooks';
 import { Button } from '../buttons/Button';
 import { Qubit } from '../qubit/Qubit';
@@ -10,14 +11,13 @@ import { oscSocket } from '../../osc/socket';
 import { getIsFullScreen, getMintData, getMode, getDestination, getShouldRecord, toggleIsFullScreen } from '../../data/dataSlice';
 import { getXParams, getYParams, getZParams, setParam, play, stop, getQubit, randomise, setQubitAxis, getDisabled, setDisabled, getMeasureTime, getSampleError } from '../../synthesis/synthesisSlice';
 import { getBackend, getIsCollapsing, getQasmStatus, setIsMeasuring, setIsCollapsing } from '../../qasm/qasmSlice';
-import { getMidiStatus, getActiveMidiInput } from '../../midi/midiSlice'
+import { getMidiStatus, getActiveMidiInput, getMidiConnectionRevision } from '../../midi/midiSlice'
 import { handleMeasure, MeasureArgs } from '../../qasm/measure';
 import { mapToRange } from '../../functions/utils';
 import styles from './Controller.module.css';
 
-const appId = new URLSearchParams(window.location.href).get('id') || '0';
-
 export function Controller() {
+    const appId = new URLSearchParams(useLocation().search).get('id') || '0';
     const dispatch = useAppDispatch()
     const mode = useAppSelector(getMode)
     const disabled = useAppSelector(getDisabled)
@@ -36,6 +36,7 @@ export function Controller() {
     const isCollapsing = useAppSelector(getIsCollapsing)
     const midiIsEnabled = useAppSelector(getMidiStatus)
     const midiInput = useAppSelector(getActiveMidiInput)
+    const midiConnectionRevision = useAppSelector(getMidiConnectionRevision)
 
     const [measureButtonRef, setMeasureButtonRef] = useState<HTMLButtonElement | null>()
     const [playButtonRef, setPlayButtonRef] = useState<HTMLButtonElement | null>()
@@ -117,7 +118,7 @@ export function Controller() {
         }
         input.addListener('controlchange', listener)
         return () => { input.removeListener('controlchange', listener) }
-    }, [midiIsEnabled, midiInput, playButtonRef, measureButtonRef, disabled, dispatch])
+    }, [midiIsEnabled, midiInput, midiConnectionRevision, playButtonRef, measureButtonRef, disabled, dispatch])
 
     useEffect(() => {
             const listener = (message: {address: string, args: {type: string, value: number}[]}) => {

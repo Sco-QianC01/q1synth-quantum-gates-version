@@ -1,5 +1,6 @@
 const dirTree = require("directory-tree");
 const fs = require('fs');
+const pathApi = require('path');
 
 // 构建目录树
 fs.mkdirSync("./public/samples", { recursive: true });
@@ -11,10 +12,10 @@ function compile(array) {
         if (children) {
             return compile(children);
         } else {
-            const [_, ext] = name.split(".");
+            const ext = pathApi.extname(name).slice(1).toLowerCase();
             // 检查文件扩展名是否为音频格式
             return ['wav', 'aif', 'mp3'].includes(ext) 
-                ? path.slice(6) // 移除 'public'
+                ? '/' + pathApi.relative('public', path).split(pathApi.sep).map(encodeURIComponent).join('/')
                 : false;
         }
     }).filter(path => path); // 过滤掉非音频文件

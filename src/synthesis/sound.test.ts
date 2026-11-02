@@ -10,14 +10,16 @@ jest.mock('tone', () => ({
     }),
 }));
 jest.mock('./global', () => ({
-    delay: { feedback: { rampTo: jest.fn() } },
+    delay: { feedback: { rampTo: jest.fn() }, wet: { rampTo: jest.fn() } },
     reverb: { wet: { rampTo: jest.fn() } },
+    resetEffects: jest.fn(),
 }));
 jest.mock('./utils', () => ({
     getSynthByType: jest.fn(() => ({
         connect: jest.fn(),
         on: jest.fn(),
         off: jest.fn(),
+        kill: jest.fn(),
         mutate: jest.fn(),
         setParams: jest.fn(),
     })),
@@ -27,6 +29,31 @@ jest.mock('./utils', () => ({
 export {};
 
 const params = { n: 48, reverb: 0, delay: 0, pan: 0 };
+
+test('zero delay preserves direct sound and maximum delay remains below unity feedback', () => {
+    jest.isolateModules(() => {
+        const { delay } = require('./global');
+        const sound = require('./sound').default;
+        sound.mutate(params);
+        expect(delay.wet.rampTo).toHaveBeenLastCalledWith(0, 0.05);
+        sound.mutate({ ...params, delay: 1 });
+        expect(delay.feedback.rampTo).toHaveBeenLastCalledWith(0.85, 0.05);
+    });
+});
+
+test('turning off the drone leaves independently held notes playing', () => {
+    jest.isolateModules(() => {
+        const sound = require('./sound').default;
+        const { getSynthByType } = require('./utils');
+        sound.on({ ...params, amp: 1 });
+        sound.noteOn('held', 60, 1);
+        const [drone, note] = getSynthByType.mock.results.map((result: any) => result.value);
+        sound.stopDrone();
+        expect(drone.off).toHaveBeenCalledTimes(1);
+        expect(note.off).not.toHaveBeenCalled();
+        expect(sound.noteOff('held')).toBe(true);
+    });
+});
 
 test('initialization and FM playback do not load a remote sample', () => {
     jest.isolateModules(() => {
@@ -124,4 +151,357 @@ test('reports a sample load failure and clears it on a successful retry', async 
     expect(report).toHaveBeenLastCalledWith(true);
     await sound.setBuffer('available.wav');
     expect(report).toHaveBeenLastCalledWith(false);
+});
+
+function setup() {
+    let sound: any;
+    let getSynthByType: jest.Mock;
+    let ToneAudioBuffer: jest.Mock;
+    jest.isolateModules(() => {
+        sound = require('./sound').default;
+        getSynthByType = require('./utils').getSynthByType;
+        ToneAudioBuffer = require('tone').ToneAudioBuffer;
+    });
+    return { sound, getSynthByType: getSynthByType!, ToneAudioBuffer: ToneAudioBuffer! };
+}
+
+function deferBuffer(ToneAudioBuffer: jest.Mock) {
+    let finish: () => void = () => {};
+    ToneAudioBuffer.mockImplementationOnce(() => {
+        const buffer = {
+            loaded: false,
+            load: jest.fn(() => new Promise<void>(resolve => {
+                finish = () => { buffer.loaded = true; resolve(); };
+            })),
+            dispose: jest.fn(),
+        };
+        return buffer;
+    });
+    return () => finish();
+}
+
+test('mutations during initial sample loading resume with the latest complete parameters', async () => {
+    const { sound, getSynthByType, ToneAudioBuffer } = setup();
+    const finish = deferBuffer(ToneAudioBuffer);
+    sound.setType('granular');
+    const loading = sound.setBuffer('initial.wav');
+    sound.on(params);
+    const latest = { ...params, n: 72, oct: 6, begin: 0.2, end: 0.8 };
+    sound.mutate(latest);
+    finish();
+    await loading;
+    expect(getSynthByType).toHaveBeenLastCalledWith('granular', latest, expect.anything());
+    expect(getSynthByType.mock.results[0].value.on).toHaveBeenCalledWith(latest, 0.05);
+    sound.off();
+});
+
+test('sample replacement resumes the latest mutation and releases the previous player', async () => {
+    const { sound, getSynthByType, ToneAudioBuffer } = setup();
+    await sound.setBuffer('original.wav');
+    sound.setType('granular');
+    sound.on(params);
+    const oldSynth = getSynthByType.mock.results[0].value;
+    const finish = deferBuffer(ToneAudioBuffer);
+    const loading = sound.setBuffer('replacement.wav');
+    const latest = { ...params, n: 67, rate: 2 };
+    sound.mutate(latest);
+    finish();
+    await loading;
+    expect(oldSynth.off).toHaveBeenCalledWith(0);
+    expect(getSynthByType).toHaveBeenLastCalledWith('granular', latest, expect.anything());
+    sound.off();
+});
+
+test('stopping a replacement load releases the player and does not resume it', async () => {
+    const { sound, getSynthByType, ToneAudioBuffer } = setup();
+    await sound.setBuffer('original.wav');
+    sound.setType('granular');
+    sound.on(params);
+    const finish = deferBuffer(ToneAudioBuffer);
+    const loading = sound.setBuffer('replacement.wav');
+    sound.mutate({ ...params, n: 72 });
+    sound.off();
+    finish();
+    await loading;
+    expect(getSynthByType).toHaveBeenCalledTimes(1);
+});
+
+test('changing type while playing releases the old synth and starts the new type with mapped parameters', () => {
+    const { sound, getSynthByType } = setup();
+    sound.on(params);
+    const oldSynth = getSynthByType.mock.results[0].value;
+    const mapped = { ...params, n: 64, depth: 0.7, rate: 0.4 };
+    sound.setType('subtractive', mapped);
+    expect(oldSynth.off).toHaveBeenCalledTimes(1);
+    expect(getSynthByType).toHaveBeenLastCalledWith('subtractive', mapped, expect.anything());
+    expect(getSynthByType.mock.results[1].value.on).toHaveBeenCalledWith(mapped, 0.05);
+    sound.setType('subtractive', { ...mapped, n: 65 });
+    expect(getSynthByType).toHaveBeenCalledTimes(2);
+    sound.setType('fm');
+    expect(getSynthByType).toHaveBeenLastCalledWith('fm', { ...mapped, n: 65 }, expect.anything());
+    sound.off();
+});
+
+test('changing away from a loading sample starts once and its completion cannot restart playback', async () => {
+    const { sound, getSynthByType, ToneAudioBuffer } = setup();
+    const finish = deferBuffer(ToneAudioBuffer);
+    sound.setType('granular');
+    const loading = sound.setBuffer('pending.wav');
+    sound.on(params);
+    const mapped = { ...params, n: 60, modi: 3 };
+    sound.setType('fm', mapped);
+    expect(getSynthByType).toHaveBeenCalledTimes(1);
+    finish();
+    await loading;
+    expect(getSynthByType).toHaveBeenCalledTimes(1);
+    expect(getSynthByType).toHaveBeenLastCalledWith('fm', mapped, expect.anything());
+    sound.off();
+});
+
+test('selecting a type while stopped does not start audio', () => {
+    const { sound, getSynthByType } = setup();
+    sound.setType('subtractive', { ...params, n: 60 });
+    expect(getSynthByType).not.toHaveBeenCalled();
+});
+
+test('collapse retains its terminal parameters across sample replacement', async () => {
+    const { sound, getSynthByType } = setup();
+    await sound.setBuffer('original.wav');
+    sound.setType('granular');
+    const target = { ...params, n: 72, oct: 6, overlap: 0, begin: 0.3, end: 0.7 };
+    sound.collapse(params, target, 0.5);
+    const collapsed = getSynthByType.mock.results[0].value;
+    expect(collapsed.mutate).toHaveBeenCalledWith(target, 0.1, 0.5);
+    expect(collapsed.setParams).toHaveBeenCalledWith({ oct: 6 });
+    await sound.setBuffer('replacement.wav');
+    expect(getSynthByType).toHaveBeenLastCalledWith('granular', target, expect.anything());
+    sound.off();
+});
+
+test('a newer mutation supersedes a pending collapse while loading', async () => {
+    const { sound, getSynthByType, ToneAudioBuffer } = setup();
+    const finish = deferBuffer(ToneAudioBuffer);
+    sound.setType('granular');
+    const loading = sound.setBuffer('pending.wav');
+    sound.collapse(params, { ...params, n: 72 }, 0.5);
+    const latest = { ...params, n: 65, begin: 0.4 };
+    sound.mutate(latest);
+    finish();
+    await loading;
+    expect(getSynthByType).toHaveBeenLastCalledWith('granular', latest, expect.anything());
+    sound.off();
+});
+
+test('switching a playing oscillator to granular releases it while waiting for the latest parameters', async () => {
+    const { sound, getSynthByType, ToneAudioBuffer } = setup();
+    sound.on(params);
+    const oldSynth = getSynthByType.mock.results[0].value;
+    const finish = deferBuffer(ToneAudioBuffer);
+    const loading = sound.setBuffer('pending.wav');
+    sound.setType('granular', { ...params, begin: 0.1 });
+    expect(oldSynth.off).toHaveBeenCalledTimes(1);
+    expect(getSynthByType).toHaveBeenCalledTimes(1);
+    const latest = { ...params, n: 70, begin: 0.4, end: 0.9 };
+    sound.mutate(latest);
+    finish();
+    await loading;
+    expect(getSynthByType).toHaveBeenLastCalledWith('granular', latest, expect.anything());
+    sound.off();
+});
+
+test('collapse queued during sample loading keeps its terminal state for the next type', async () => {
+    const { sound, getSynthByType, ToneAudioBuffer } = setup();
+    const finish = deferBuffer(ToneAudioBuffer);
+    sound.setType('granular');
+    const loading = sound.setBuffer('pending.wav');
+    const target = { ...params, n: 75, begin: 0.6, end: 0.9 };
+    sound.collapse(params, target, 0.5);
+    finish();
+    await loading;
+    expect(getSynthByType.mock.results[0].value.mutate).toHaveBeenCalledWith(target, 0.1, 0.5);
+    sound.setType('fm');
+    expect(getSynthByType).toHaveBeenLastCalledWith('fm', target, expect.anything());
+    sound.off();
+});
+
+const performanceParams = { ...params, n: 36, oct: 5, amp: 0.8, a: 0.1, r: 0.3 };
+
+test('two held keys form a chord with independent release and normalized velocity applied once', () => {
+    const { sound, getSynthByType } = setup();
+    sound.mutate(performanceParams);
+    expect(sound.noteOn('screen:60', 60, 0.5)).toBe(true);
+    sound.noteOn('midi:64', 64, 1);
+    const [first, second] = getSynthByType.mock.results.map(result => result.value);
+    expect(first.on).toHaveBeenCalledWith({ ...performanceParams, n: 60, amp: 1, vol: 1 }, 0.05);
+    expect(second.on).toHaveBeenCalledWith({ ...performanceParams, n: 64, amp: 1, vol: 1 }, 0.05);
+    expect(first.mutate).toHaveBeenCalledWith({ amp: 0.4 }, 0.05, 0);
+    expect(second.mutate).toHaveBeenCalledWith({ amp: 0.8 }, 0.05, 0);
+    sound.noteOff('screen:60');
+    expect(first.off).toHaveBeenCalledTimes(1);
+    expect(second.off).not.toHaveBeenCalled();
+    sound.allNotesOff();
+    expect(second.kill).toHaveBeenCalledTimes(1);
+});
+
+test('same pitch on different sources remains independent after pitch and octave modulation', () => {
+    const { sound, getSynthByType } = setup();
+    sound.mutate(performanceParams);
+    sound.noteOn('screen:60', 60, 0.5);
+    sound.noteOn('midi:60', 60, 1);
+    const [first, second] = getSynthByType.mock.results.map(result => result.value);
+    const latest = { ...performanceParams, n: 48, oct: 6, amp: 0.6, a: 0.2 };
+    sound.mutate(latest, 0.2);
+    expect(first.setParams).toHaveBeenCalledWith({ oct: 6 });
+    expect(second.setParams).toHaveBeenCalledWith({ oct: 6 });
+    expect(first.mutate).toHaveBeenLastCalledWith({ ...latest, n: 72, amp: 0.3 }, 0.05, 0.2);
+    expect(second.mutate).toHaveBeenLastCalledWith({ ...latest, n: 72 }, 0.05, 0.2);
+    expect(sound.noteOff('screen:72')).toBe(false);
+    expect(sound.noteOff('screen:60')).toBe(true);
+    expect(first.off).toHaveBeenCalledTimes(1);
+    expect(second.off).not.toHaveBeenCalled();
+    sound.off();
+});
+
+test('release is controlled only by noteOff: the caller owns sustain', () => {
+    const { sound, getSynthByType } = setup();
+    sound.mutate(performanceParams);
+    sound.noteOn('pedal-held', 60, 1);
+    const voice = getSynthByType.mock.results[0].value;
+    sound.mutate({ ...performanceParams, s: 1 });
+    expect(voice.off).not.toHaveBeenCalled();
+    sound.noteOff('pedal-held');
+    sound.noteOff('pedal-held');
+    expect(voice.off).toHaveBeenCalledTimes(1);
+});
+
+test('the ninth held key steals the oldest voice deterministically', () => {
+    const { sound, getSynthByType } = setup();
+    sound.mutate(performanceParams);
+    for (let i = 0; i < 8; i++) sound.noteOn(`key:${i}`, 60 + i, 1);
+    const voices = getSynthByType.mock.results.map(result => result.value);
+    expect(voices.every(voice => voice.off.mock.calls.length === 0)).toBe(true);
+    sound.noteOn('key:8', 68, 1);
+    expect(voices[0].off).toHaveBeenCalledTimes(1);
+    expect(voices.slice(1).every(voice => voice.off.mock.calls.length === 0)).toBe(true);
+    expect(sound.noteOff('key:0')).toBe(false);
+    sound.allNotesOff();
+    expect(getSynthByType.mock.results.every(result => result.value.kill.mock.calls.length === 1)).toBe(true);
+});
+
+test('retriggering an id replaces it and resets its allocation order', () => {
+    const { sound, getSynthByType } = setup();
+    sound.noteOn('a', 60, 1);
+    sound.noteOn('b', 60, 1);
+    sound.noteOn('a', 62, 1);
+    for (let i = 0; i < 7; i++) sound.noteOn(`extra:${i}`, 70 + i, 1);
+    expect(getSynthByType.mock.results[0].value.off).toHaveBeenCalledTimes(1);
+    expect(getSynthByType.mock.results[1].value.off).toHaveBeenCalledTimes(1);
+    expect(getSynthByType.mock.results[2].value.off).not.toHaveBeenCalled();
+    sound.off();
+});
+
+test('invalid inputs do not allocate or release voices and zero velocity releases a valid id', () => {
+    const { sound, getSynthByType } = setup();
+    sound.noteOn('valid', 60, 1);
+    const invalid = [
+        ['', 60, 1], [' ', 60, 1], [null, 60, 1], [12, 60, 1],
+        ['valid', -1, 1], ['valid', 128, 1], ['valid', 60.5, 1],
+        ['valid', NaN, 1], ['valid', Infinity, 1], ['valid', '60', 1],
+        ['valid', 60, -1], ['valid', 60, 1.1], ['valid', 60, NaN],
+        ['valid', 60, Infinity], ['valid', 60, '1'],
+    ];
+    invalid.forEach(args => expect(sound.noteOn(...args)).toBe(false));
+    expect(getSynthByType).toHaveBeenCalledTimes(1);
+    const voice = getSynthByType.mock.results[0].value;
+    expect(voice.off).not.toHaveBeenCalled();
+    sound.noteOn('valid', 60, 0);
+    expect(voice.off).toHaveBeenCalledTimes(1);
+});
+
+test('type changes rebuild held notes with complete mapping and original velocities', () => {
+    const { sound, getSynthByType } = setup();
+    sound.mutate(performanceParams);
+    sound.noteOn('a', 60, 0.5);
+    sound.noteOn('b', 64, 1);
+    const old = getSynthByType.mock.results.map(result => result.value);
+    const mapped = { ...performanceParams, n: 43, oct: 4, depth: 0.6, rate: 0.7 };
+    sound.setType('subtractive', mapped);
+    expect(old.every(voice => voice.off.mock.calls.length === 1)).toBe(true);
+    expect(getSynthByType).toHaveBeenNthCalledWith(3, 'subtractive', { ...mapped, n: 67, amp: 1, vol: 1 }, expect.anything());
+    expect(getSynthByType).toHaveBeenNthCalledWith(4, 'subtractive', { ...mapped, n: 71, amp: 1, vol: 1 }, expect.anything());
+    expect(getSynthByType.mock.results[2].value.mutate).toHaveBeenCalledWith({ amp: 0.4 }, 0.05, 0);
+    sound.noteOff('a');
+    expect(getSynthByType.mock.results[2].value.off).toHaveBeenCalledTimes(1);
+    sound.off();
+});
+
+test('granular loading queues by id, cancels released keys and uses the latest mapping', async () => {
+    const { sound, getSynthByType, ToneAudioBuffer } = setup();
+    const finish = deferBuffer(ToneAudioBuffer);
+    sound.setType('granular', performanceParams);
+    const loading = sound.setBuffer('chord.wav');
+    sound.noteOn('released', 60, 1);
+    sound.noteOn('held', 64, 0.5);
+    sound.noteOff('released');
+    sound.mutate({ ...performanceParams, n: 48, begin: 0.2 });
+    expect(getSynthByType).not.toHaveBeenCalled();
+    finish();
+    await loading;
+    expect(getSynthByType).toHaveBeenCalledTimes(1);
+    expect(getSynthByType.mock.calls[0][1]).toMatchObject({ n: 76, begin: 0.2 });
+    sound.off();
+});
+
+test.each(['off', 'allNotesOff'])('%s clears drone and queued keys without late sample playback', async method => {
+    const { sound, getSynthByType, ToneAudioBuffer } = setup();
+    sound.on(performanceParams);
+    sound.noteOn('a', 60, 1);
+    const active = getSynthByType.mock.results.map(result => result.value);
+    const finish = deferBuffer(ToneAudioBuffer);
+    const loading = sound.setBuffer('pending-chord.wav');
+    sound.setType('granular', performanceParams);
+    sound.noteOn('b', 64, 1);
+    sound[method]();
+    finish();
+    await loading;
+    expect(getSynthByType).toHaveBeenCalledTimes(2);
+    expect(active.every(voice => voice.off.mock.calls.length === 1)).toBe(true);
+    sound.setType('fm', performanceParams);
+    expect(getSynthByType).toHaveBeenCalledTimes(2);
+});
+
+test('switching away from granular loading rebuilds held keys once without late duplicates', async () => {
+    const { sound, getSynthByType, ToneAudioBuffer } = setup();
+    const finish = deferBuffer(ToneAudioBuffer);
+    sound.setType('granular', performanceParams);
+    const loading = sound.setBuffer('pending-chord.wav');
+    sound.noteOn('a', 60, 1);
+    sound.noteOn('b', 64, 1);
+    sound.noteOff('a');
+    sound.setType('fm', { ...performanceParams, n: 38 });
+    expect(getSynthByType).toHaveBeenCalledTimes(1);
+    expect(getSynthByType.mock.calls[0][1].n).toBe(66);
+    finish();
+    await loading;
+    expect(getSynthByType).toHaveBeenCalledTimes(1);
+    sound.off();
+});
+
+test('replacing a granular sample releases old voices and rebuilds only keys still held', async () => {
+    const { sound, getSynthByType, ToneAudioBuffer } = setup();
+    await sound.setBuffer('first-chord.wav');
+    sound.setType('granular', performanceParams);
+    sound.noteOn('a', 60, 1);
+    sound.noteOn('b', 64, 1);
+    const old = getSynthByType.mock.results.map(result => result.value);
+    const finish = deferBuffer(ToneAudioBuffer);
+    const loading = sound.setBuffer('next-chord.wav');
+    sound.noteOff('a');
+    sound.mutate({ ...performanceParams, n: 41 });
+    finish();
+    await loading;
+    expect(old.every(voice => voice.off.mock.calls.length === 1)).toBe(true);
+    expect(getSynthByType).toHaveBeenCalledTimes(3);
+    expect(getSynthByType.mock.calls[2][1].n).toBe(69);
+    sound.off();
 });

@@ -4,6 +4,8 @@ import midiReducer from '../midi/midiSlice';
 import qasmReducer from '../qasm/qasmSlice';
 import synthesisReducer from '../synthesis/synthesisSlice';
 import quantumReducer from '../quantum/quantumSlice';
+import patchingReducer from '../patching/patchingSlice';
+import projectReducer from '../project/projectSlice';
 import { audioMiddleware } from '../synthesis/audioMiddleware';
 
 export const store = configureStore({
@@ -12,7 +14,9 @@ export const store = configureStore({
         midi: midiReducer,
         qasm: qasmReducer,
         synthesis: synthesisReducer,
-        quantum: quantumReducer
+        quantum: quantumReducer,
+        patching: patchingReducer,
+        project: projectReducer,
     },
     middleware: getDefaultMiddleware => getDefaultMiddleware().concat(audioMiddleware),
 });

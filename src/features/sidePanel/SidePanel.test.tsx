@@ -2,7 +2,7 @@ import React from 'react';
 import { configureStore } from '@reduxjs/toolkit';
 import { act, fireEvent, render } from '@testing-library/react';
 import { Provider } from 'react-redux';
-import dataReducer from '../../data/dataSlice';
+import dataReducer, { setMode } from '../../data/dataSlice';
 import midiReducer from '../../midi/midiSlice';
 import qasmReducer from '../../qasm/qasmSlice';
 import quantumReducer, { addGate as addCircuitGate, addQubit } from '../../quantum/quantumSlice';
@@ -16,7 +16,7 @@ jest.mock('../../synthesis/sound', () => ({
     __esModule: true,
     default: {
         on: jest.fn(), off: jest.fn(), mutate: jest.fn(), collapse: jest.fn(),
-        setType: jest.fn(), setBuffer: jest.fn(), setSampleErrorHandler: jest.fn(),
+        setType: jest.fn(), setBuffer: jest.fn(), setSampleErrorHandler: jest.fn(), allNotesOff: jest.fn(),
     },
 }));
 jest.mock('../../synthesis/global', () => ({ gain: { gain: { rampTo: jest.fn() } } }));
@@ -29,6 +29,7 @@ test('routes a selected measured qubit to the existing voice without mixing lega
         },
         middleware: defaults => defaults().concat(audioMiddleware),
     });
+    store.dispatch(setMode('advanced'));
     store.dispatch(addQubit());
     const target = store.getState().quantum.program.qubits[1].id;
     store.dispatch(addCircuitGate({ gate: 'X', target }));

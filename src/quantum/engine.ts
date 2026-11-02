@@ -1,6 +1,8 @@
 // shortcut: CRA 4 misloads mathjs ESM dependencies; revisit after upgrading the build tool.
 import QuantumCircuit from 'quantum-circuit/dist/quantum-circuit.min.js';
 import type { QuantumGate, QuantumProgram, QuantumResult } from './model';
+import { validateQuantumProgram } from './model';
+export { validateQuantumProgram } from './model';
 export type { QuantumGate, QuantumQubit, QuantumOperation, QuantumProgram, QuantumResult } from './model';
 
 const gateNames: Record<QuantumGate, string> = {
@@ -9,18 +11,9 @@ const gateNames: Record<QuantumGate, string> = {
 };
 
 function createCircuit(program: QuantumProgram): QuantumCircuit {
-    if (!program || !Array.isArray(program.qubits) || program.qubits.length < 1 ||
-        program.qubits.length > 6 || !Array.isArray(program.gates)) {
-        throw new Error('A circuit requires between one and six qubits.');
+    if (!validateQuantumProgram(program)) {
+        throw new Error('Invalid quantum program: expected 1..6 qubits, at most 128 gates, and valid IDs and angles.');
     }
-    const ids = new Set<string>();
-    program.qubits.forEach(qubit => {
-        if (!qubit || typeof qubit.id !== 'string' || !qubit.id || ids.has(qubit.id) ||
-            ![qubit.theta, qubit.phi, qubit.lambda].every(Number.isFinite)) {
-            throw new Error('Invalid qubit configuration.');
-        }
-        ids.add(qubit.id);
-    });
 
     const circuit = new QuantumCircuit(program.qubits.length);
     program.qubits.forEach((qubit, wire) => {
@@ -28,21 +21,11 @@ function createCircuit(program: QuantumProgram): QuantumCircuit {
             params: { theta: qubit.theta, phi: qubit.phi, lambda: qubit.lambda },
         });
     });
-    const gateIds = new Set<string>();
     program.gates.forEach((operation, column) => {
-        if (!operation || typeof operation.id !== 'string' || !operation.id || gateIds.has(operation.id) ||
-            !Object.prototype.hasOwnProperty.call(gateNames, operation.gate)) {
-            throw new Error('Invalid gate configuration.');
-        }
-        gateIds.add(operation.id);
         const target = program.qubits.findIndex(qubit => qubit.id === operation.target);
         const controlled = operation.gate === 'CX' || operation.gate === 'CZ' || operation.gate === 'SWAP';
         const rotating = operation.gate === 'Rx' || operation.gate === 'Ry' || operation.gate === 'Rz';
         const control = program.qubits.findIndex(qubit => qubit.id === operation.control);
-        if (target < 0 || (controlled && (control < 0 || control === target)) ||
-            (rotating && !Number.isFinite(operation.angle))) {
-            throw new Error('Invalid gate target, control, or angle.');
-        }
         circuit.addGate(
             gateNames[operation.gate],
             column + 1,
@@ -66,6 +49,7 @@ export function runCircuit(program: QuantumProgram): QuantumResult {
         amplitudes,
         probabilities: amplitudes.map(({ real, imaginary }) => real ** 2 + imaginary ** 2),
         marginalProbabilities: circuit.probabilities(),
+        blochVectors: circuit.angles().map(({ x, y, z, radius }) => ({ x, y, z, radius })),
     };
 }
 

@@ -2,7 +2,7 @@ import { createSlice, PayloadAction } from '@reduxjs/toolkit';
 import { Dictionary } from '../types';
 import { RootState } from '../app/store';
 
-export type Mode = 'simple' | 'advanced' | 'presentation'
+export type Mode = 'simple' | 'advanced' | 'presentation' | 'quantum'
 export interface DataState extends Dictionary {
     mode: Mode
     isFullScreen: boolean
@@ -12,7 +12,7 @@ export interface DataState extends Dictionary {
 }
 
 const initialState: DataState = {
-    mode: 'advanced',
+    mode: 'quantum',
     isFullScreen: false,
     preset: 0,
     destination: 0,

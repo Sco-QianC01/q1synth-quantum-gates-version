@@ -1,5 +1,6 @@
 import React from 'react';
-import { act, render } from '@testing-library/react';
+import { act, fireEvent, render as renderReact } from '@testing-library/react';
+import { MemoryRouter, useNavigate } from 'react-router-dom';
 import { Controller } from './Controller';
 import { Presets } from '../presets/Presets';
 import midiReducer, { setActiveInput } from '../../midi/midiSlice';
@@ -65,9 +66,14 @@ function cc(number: number, value: number) {
     act(() => { Array.from(mockListeners).forEach(fn => fn({ controller: { number }, value })); });
 }
 
-function osc(value?: any) {
+function render(ui: React.ReactElement) {
+    const view = renderReact(<MemoryRouter>{ui}</MemoryRouter>);
+    return { ...view, rerender: (next: React.ReactElement) => view.rerender(<MemoryRouter>{next}</MemoryRouter>) };
+}
+
+function osc(value?: any, id = '0') {
     act(() => { Array.from(mockOscListeners).forEach(fn => fn({
-        address: '/q1synth/0/meas', args: value === undefined ? [] : [{ type: 'i', value }],
+        address: `/q1synth/${id}/meas`, args: value === undefined ? [] : [{ type: 'i', value }],
     })); });
 }
 
@@ -139,4 +145,68 @@ test('a failed measurement releases the lock and permits retry', async () => {
     osc(1);
     expect(handleMeasure).toHaveBeenCalledTimes(2);
     warn.mockRestore();
+});
+
+test.each(['/?id=7', '/?id=7&ensemble=true', '/?ensemble=true&id=7'])(
+    'reads the app ID from router search %s and follows navigation', path => {
+        let navigate: ReturnType<typeof useNavigate>;
+        function Navigation() {
+            navigate = useNavigate();
+            return null;
+        }
+        renderReact(<MemoryRouter initialEntries={[path]}><Navigation /><Controller /></MemoryRouter>);
+        osc(0, '0');
+        expect(handleMeasure).not.toHaveBeenCalled();
+        act(() => navigate('/?id=9&ensemble=true'));
+        osc(0, '7');
+        expect(handleMeasure).not.toHaveBeenCalled();
+        act(() => navigate(path));
+        osc(1, '7');
+        expect(handleMeasure).toHaveBeenCalledTimes(1);
+        expect(handleMeasure).toHaveBeenCalledWith(expect.objectContaining({ destination: 1 }));
+    }
+);
+
+test('Controller and Presets rebind a replacement MIDI object with the same ID', () => {
+    const external = jest.fn();
+    mockListeners.add(external);
+    const view = render(<><Controller /><Presets /></>);
+    const oldListeners = Array.from(mockListeners).filter(listener => listener !== external);
+    const replacement = new Set<Function>();
+    (WebMidi.getInputById as jest.Mock).mockReturnValue({
+        addListener: (_event: string, callback: Function) => replacement.add(callback),
+        removeListener: (_event: string, callback: Function) => replacement.delete(callback),
+    });
+    mockState.midi.connectionRevision = 1;
+    view.rerender(<><Controller /><Presets /></>);
+    expect(replacement.size).toBe(2);
+    expect(mockListeners).toEqual(new Set([external]));
+    oldListeners.forEach(listener =>
+        expect(mockInput.removeListener).toHaveBeenCalledWith('controlchange', listener));
+    act(() => { view.unmount(); });
+    expect(replacement.size).toBe(0);
+    expect(mockListeners.has(external)).toBe(true);
+});
+
+test.each(['{bad json', 'null', '[]', '42', '"text"', '{"0":42}'])(
+    'ignores invalid stored presets without overwriting them: %s', stored => {
+        localStorage.setItem('q1synth', stored);
+        const view = render(<Presets />);
+        fireEvent.click(view.getByText('1'));
+        cc(46, 1);
+        expect(mockDispatch).not.toHaveBeenCalled();
+        expect(localStorage.getItem('q1synth')).toBe(stored);
+    }
+);
+
+test('preset loading reads storage again safely after mount and accepts a later valid preset', () => {
+    localStorage.setItem('q1synth', '{"0":{"test":1}}');
+    const view = render(<Presets />);
+    localStorage.setItem('q1synth', '{broken');
+    fireEvent.click(view.getByText('1'));
+    cc(46, 1);
+    expect(mockDispatch).not.toHaveBeenCalled();
+    localStorage.setItem('q1synth', '{"0":{"test":2}}');
+    fireEvent.click(view.getByText('1'));
+    expect(mockDispatch).toHaveBeenCalledWith({ type: 'load', payload: { test: 2 } });
 });

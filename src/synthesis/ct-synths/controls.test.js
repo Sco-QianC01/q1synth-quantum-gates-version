@@ -1,0 +1,160 @@
+jest.mock('tone', () => {
+    class Signal {
+        constructor(value = 0) { this.value = value }
+        rampTo = jest.fn()
+        cancelScheduledValues = jest.fn()
+        setValueAtTime = jest.fn()
+        getValueAtTime = () => this.value
+        dispose = jest.fn()
+    }
+    class Node {
+        connect = jest.fn(() => this)
+        disconnect = jest.fn(() => this)
+        chain = jest.fn()
+        dispose = jest.fn()
+    }
+    class Gain extends Node {
+        gain = new Signal(1)
+    }
+    class Panner extends Node {
+        pan = new Signal(0)
+    }
+    class AmplitudeEnvelope extends Node {
+        constructor(options) { super(); Object.assign(this, options) }
+        set = jest.fn(options => Object.assign(this, options))
+        triggerAttack = jest.fn()
+        triggerAttackRelease = jest.fn()
+        triggerRelease = jest.fn()
+    }
+    class Filter extends Node {
+        constructor({ frequency, type }) {
+            super()
+            this.type = type
+            this.frequency = new Signal(frequency)
+        }
+    }
+    class GrainPlayer extends Node {
+        playbackRate = 1
+        grainSize = 0.1
+        detune = 0
+        set = jest.fn(options => Object.assign(this, options))
+        start = jest.fn()
+        stop = jest.fn()
+    }
+    class Clock extends Node {
+        constructor(callback) { super(); this.callback = callback }
+        start = jest.fn(() => this)
+    }
+    return {
+        Signal, Gain, Panner, AmplitudeEnvelope, Filter, GrainPlayer, Clock,
+        Distortion: class extends Node {},
+        BitCrusher: class extends Node {},
+        context: { sampleRate: 48000 },
+        Transport: { bpm: { value: 120 } },
+        Midi: n => ({ toFrequency: () => 440 * Math.pow(2, (n - 69) / 12) }),
+        now: () => 1,
+        immediate: () => 1,
+    }
+})
+jest.mock('./utils/tone', () => ({
+    ...jest.requireActual('./utils/tone'),
+    doAtTime: jest.fn(),
+}))
+
+const { Filter } = require('tone')
+const { doAtTime } = require('./utils/tone')
+const BaseSynth = require('./BaseSynth').default
+const Granular = require('./Granular').default
+
+beforeEach(() => jest.clearAllMocks())
+
+test('live high and low cuts ramp the correct filters', () => {
+    const synth = new BaseSynth({ hicut: 20000, locut: 0 })
+    synth.mutate({ _hicut: 8000, _locut: 250 }, 2, 0.4)
+    const filters = synth.fx.filter(fx => fx instanceof Filter)
+    expect(filters.find(fx => fx.type === 'lowpass').frequency.rampTo).toHaveBeenCalledWith(8000, 0.4, 2)
+    expect(filters.find(fx => fx.type === 'highpass').frequency.rampTo).toHaveBeenCalledWith(250, 0.4, 2)
+})
+
+test('live ADSR and curve controls use the existing setters, including zero values', () => {
+    const synth = new BaseSynth()
+    synth.mutate({ _a: 0, _d: 0.3, _s: 0, _r: 1.2, _acurve: 'exp' }, 2, 0.4)
+    expect(synth.envelope).toMatchObject({
+        attack: 0, decay: 0.3, sustain: 0, release: 1.2, attackCurve: 'exponential',
+    })
+})
+
+test('setter fallback respects subclass envelopes', () => {
+    class Dual extends BaseSynth {
+        envelopes = [{}, {}]
+        set a(value) { this.envelopes.forEach(envelope => envelope.attack = value) }
+    }
+    const synth = new Dual()
+    synth.mutate({ _a: 0.7 }, 2, 0.4)
+    expect(synth.envelopes).toEqual([{ attack: 0.7 }, { attack: 0.7 }])
+})
+
+test('granular live region and overlap controls reach GrainPlayer and preserve zero overlap', () => {
+    const synth = new Granular({ length: 480000 })
+    synth.on({ n: 60, begin: 0.1, end: 1, overlap: 0.25 }, 1)
+    synth.mutate({ _begin: 0.2, _end: 0.7, _overlap: 0, _r: 0.8 }, 2, 0.5)
+    expect(synth.synth.loopStart).toBe(2)
+    expect(synth.synth.loopEnd).toBe(7)
+    expect(synth.synth.overlap).toBe(0)
+    expect(synth.envelope.release).toBe(0.8)
+    synth.off(3)
+    expect(synth.synth.stop.mock.calls[0][0]).toBeCloseTo(3.85)
+    expect(doAtTime.mock.calls[0][1]).toBeCloseTo(3.85)
+})
+
+test('granular pitch, rate and size retain their ramp paths', () => {
+    const synth = new Granular({ length: 480000 })
+    synth.on({ n: 60 }, 1)
+    synth.mutate({ _n: 72, _rate: 2, _size: 0.4 }, 2, 0.5)
+    expect(synth.pitchRamp.rampTo).toHaveBeenCalledWith(1200, 0.05, 2)
+    expect(synth.rateRamp.rampTo).toHaveBeenCalledWith(2, 0.5, 2)
+    expect(synth.sizeRamp.rampTo).toHaveBeenCalledWith(0.2, 0.5, 2)
+})
+
+test('stopping before a scheduled granular attack mutes it and disposes its clock', () => {
+    const synth = new Granular({ length: 480000 })
+    synth.on({ n: 60 }, 1.05)
+    synth.off(1)
+    expect(synth.gain.gain.cancelScheduledValues).toHaveBeenCalledWith(1)
+    expect(synth.gain.gain.setValueAtTime).toHaveBeenCalledWith(0, 1)
+    expect(synth.envelope.triggerRelease).toHaveBeenCalledWith(1.05)
+    expect(synth.synth.stop.mock.calls[0][0]).toBeCloseTo(1.2)
+    doAtTime.mock.calls[0][0]()
+    expect(synth.clock.dispose).toHaveBeenCalledTimes(1)
+    expect(synth.synth.dispose).toHaveBeenCalledTimes(1)
+})
+
+test('stopping before a scheduled oscillator attack mutes it and schedules a finite release', () => {
+    const synth = new BaseSynth()
+    synth.synth = { triggerRelease: jest.fn() }
+    synth.time = 1.05
+    synth.off(1)
+    expect(synth.gain.gain.cancelScheduledValues).toHaveBeenCalledWith(1)
+    expect(synth.gain.gain.setValueAtTime).toHaveBeenCalledWith(0, 1)
+    expect(synth.synth.triggerRelease).toHaveBeenCalledWith(1.05)
+    expect(Number.isFinite(synth.endTime)).toBe(true)
+})
+
+test('granular off without an explicit time still schedules a finite stop', () => {
+    const synth = new Granular({ length: 480000 })
+    synth.on({ n: 60 }, 1)
+    synth.off()
+    expect(synth.synth.stop.mock.calls[0][0]).toBeCloseTo(1.15)
+})
+
+test('hard stop cancels pending gain automation and bypasses long release', () => {
+    const synth = new BaseSynth()
+    synth.synth = { triggerRelease: jest.fn(), dispose: jest.fn() }
+    synth.time = 1
+    synth.envelope.release = 4
+    synth.off(2)
+    synth.kill(2.1)
+    expect(synth.gain.gain.cancelScheduledValues).toHaveBeenLastCalledWith(2.1)
+    expect(synth.gain.gain.setValueAtTime).toHaveBeenLastCalledWith(0, 2.1)
+    expect(synth.endTime).toBeCloseTo(2.12)
+})

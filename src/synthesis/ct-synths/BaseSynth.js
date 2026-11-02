@@ -89,22 +89,39 @@ class BaseSynth {
         this.synth.triggerAttack(mtf(params.n + (this.octave * 12)) || 220, time, this.amplitude)
     }
 
-    off() {
-        this.synth.triggerRelease()
-        this.endTime = now() + this.envelope.release + 0.05
+    off(time = now()) {
+        const releaseTime = Math.max(time, this.time ?? time)
+        if (releaseTime > time) {
+            this.gain.gain.cancelScheduledValues(time)
+            this.gain.gain.setValueAtTime(0, time)
+        }
+        this.synth.triggerRelease(releaseTime)
+        const release = this.envelopes
+            ? Math.max(...this.envelopes.map(envelope => envelope.release))
+            : this.envelope.release
+        this.endTime = releaseTime + release + 0.05
         this.dispose(this.endTime)
     }
 
     mutate(params = {}, time, lag) {
         const props = this.mutable
+        const setters = this.settable
         Object.entries(params).forEach(([key, value]) => {
-            props[key] && props[key](value, time, lag)
+            if (props[key]) props[key](value, time, lag)
+            else if (isMutableKey(key) && setters[key.slice(1)]) setters[key.slice(1)](value)
         })
     }
     
     cut(time) {
         this.gain.gain.rampTo(0, 0.1, time)
         this.endTime = time + 0.2
+        this.dispose(this.endTime)
+    }
+
+    kill(time = now()) {
+        this.gain.gain.cancelScheduledValues(time)
+        this.gain.gain.setValueAtTime(0, time)
+        this.endTime = time + 0.02
         this.dispose(this.endTime)
     }
 
@@ -119,13 +136,13 @@ class BaseSynth {
     }
 
     dispose(time) {
+        if (this.disposeID !== null) clearTimeout(this.disposeID)
         this.disposeID = doAtTime(() => {
             if(this.#disposed) return
             
             [...getDisposable(this), ...this.fx].forEach(prop => prop.dispose())
             this.onDisposeAction && this.onDisposeAction()
             this.#disposed = true
-            console.log('disposed!')
         }, time)
     } 
 
@@ -170,6 +187,18 @@ class BaseSynth {
         crush && crush.bits.rampTo(value, lag, time)
     }
     _crush = this._crush.bind(this)
+
+    _hicut(value, time, lag = 0.1) {
+        const filter = this.fx.find(fx => fx instanceof Filter && fx.type === 'lowpass')
+        filter && filter.frequency.rampTo(value, lag, time)
+    }
+    _hicut = this._hicut.bind(this)
+
+    _locut(value, time, lag = 0.1) {
+        const filter = this.fx.find(fx => fx instanceof Filter && fx.type === 'highpass')
+        filter && filter.frequency.rampTo(value, lag, time)
+    }
+    _locut = this._locut.bind(this)
      
     _amp(value, time, lag = 0.1) { this.gain.gain.rampTo(value, lag, time) }
     _amp = this._amp.bind(this)

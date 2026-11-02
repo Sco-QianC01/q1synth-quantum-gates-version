@@ -26,6 +26,18 @@ body {
     overflow-y: scroll;
 }
 
+.App.App--quantum {
+    display: block;
+    max-width: none;
+    overflow-x: hidden;
+}
+
+.workbench-loading {
+    padding: 24px;
+    background: #242629;
+    min-height: 100vh;
+}
+
 .main {
     flex-basis: 100%;
     padding: 2em 4em;

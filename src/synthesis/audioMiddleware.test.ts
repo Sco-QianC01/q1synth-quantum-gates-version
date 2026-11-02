@@ -8,6 +8,7 @@ jest.mock('./sound', () => ({
         setType: jest.fn(),
         setBuffer: jest.fn(),
         setSampleErrorHandler: jest.fn(),
+        noteOn: jest.fn(), noteOff: jest.fn(), allNotesOff: jest.fn(),
     },
 }));
 
@@ -20,6 +21,10 @@ import { audioMiddleware } from './audioMiddleware';
 import { applyLegacyGates } from './legacyGates';
 import { formatSynthParams } from './mapping';
 import sound from './sound';
+import quantumReducer, { replaceProgram, setMeasurement, clearMeasurement } from '../quantum/quantumSlice';
+import patchingReducer, { setRoute } from '../patching/patchingSlice';
+import dataReducer from '../data/dataSlice';
+import { noteOn, noteOff, allNotesOff } from '../performance/actions';
 import reducer, {
     addGate, collapseSynth, loadState, play, setParam, setQubit, setSample,
     setSynth, setMeasureTime, stop,
@@ -53,7 +58,7 @@ test('audio commands use the current state and gate sequence', () => {
 test('audio reacts to valid synth, parameter, sample, and legacy preset actions', () => {
     const store = makeStore();
     store.dispatch(setSynth('granular'));
-    expect(sound.setType).toHaveBeenCalledWith('granular');
+    expect(sound.setType).toHaveBeenCalledWith('granular', expect.objectContaining({ rate: 0.25 }));
     store.dispatch(setParam({ id: 'rate', valuesI: 0, value: 0.4 }));
     expect(sound.mutate).toHaveBeenCalled();
     store.dispatch(setSample(1));
@@ -65,6 +70,31 @@ test('audio reacts to valid synth, parameter, sample, and legacy preset actions'
     store.dispatch(loadState(oldPreset));
     expect(store.getState().synthesis.gates).toHaveLength(1);
     expect(sound.setType).toHaveBeenCalledTimes(2);
+});
+
+test('quantum measurements, routing and performance share the current joint output', () => {
+    const store = configureStore({
+        reducer: { synthesis: reducer, data: dataReducer, quantum: quantumReducer, patching: patchingReducer },
+        middleware: defaults => defaults().concat(audioMiddleware),
+    });
+    store.dispatch(replaceProgram({
+        qubits: [{ id: 'q0', theta: 0, phi: 0, lambda: 0 }, { id: 'q1', theta: 0, phi: 0, lambda: 0 }],
+        gates: [{ id: 'h', gate: 'H', target: 'q0' }, { id: 'cx', gate: 'CX', target: 'q1', control: 'q0' }],
+    }));
+    store.dispatch(setRoute({ param: 'pan', qubit: 'q0', component: 'x' }));
+    store.dispatch(setParam({ id: 'pan', valuesI: 0, value: 0 }));
+    store.dispatch(setParam({ id: 'pan', valuesI: 1, value: 1 }));
+    expect(sound.mutate).toHaveBeenLastCalledWith(expect.objectContaining({ pan: 0 }));
+    store.dispatch(setMeasurement([1, 1]));
+    expect(sound.mutate).toHaveBeenLastCalledWith(expect.objectContaining({ n: 36 }), 5);
+    store.dispatch(noteOn({ id: 'key:C', note: 60, velocity: 0.7 }));
+    expect(sound.noteOn).toHaveBeenCalledWith('key:C', 60, 0.7);
+    store.dispatch(noteOff('key:C'));
+    expect(sound.noteOff).toHaveBeenCalledWith('key:C');
+    store.dispatch(clearMeasurement());
+    expect(sound.mutate).toHaveBeenLastCalledWith(expect.objectContaining({ n: 43 }), 0.03);
+    store.dispatch(allNotesOff());
+    expect(sound.allNotesOff).toHaveBeenCalledTimes(1);
 });
 
 test('invalid external controls do not replace state or trigger audio', () => {

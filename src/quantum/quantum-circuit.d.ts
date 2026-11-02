@@ -10,6 +10,10 @@ declare module 'quantum-circuit/dist/quantum-circuit.min.js' {
         ): void;
         run(): void;
         probabilities(): number[];
+        angles(): {
+            theta: number; phi: number; thetaDeg: number; phiDeg: number;
+            x: number; y: number; z: number; radius: number;
+        }[];
         measureAll(): number[];
     }
 }

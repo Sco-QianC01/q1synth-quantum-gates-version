@@ -1,9 +1,11 @@
 import React from 'react';
 import { act, render } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useNavigate } from 'react-router-dom';
 import App from './App';
+import { connectMidi } from './midi/midiSlice';
 
 const mockDispatch = jest.fn();
+const mockDisconnectMidi = jest.fn();
 jest.mock('./app/hooks', () => ({
     useAppDispatch: () => mockDispatch,
     useAppSelector: (selector: any) => selector({
@@ -15,9 +17,14 @@ jest.mock('./app/hooks', () => ({
 jest.mock('./features/controller/Controller', () => ({ Controller: () => null }));
 jest.mock('./features/sidePanel/SidePanel', () => ({ SidePanel: () => null }));
 jest.mock('./features/loading/Loading', () => ({ Loading: () => null }));
-jest.mock('./midi/midiSlice', () => ({ enableMidi: () => ({ type: 'midi/enable' }) }));
+jest.mock('./midi/midiSlice', () => ({ connectMidi: jest.fn(() => mockDisconnectMidi) }));
 jest.mock('./qasm/socket', () => ({ connectSocQasm: jest.fn() }));
 jest.mock('./osc/socket', () => ({ connectOsc: jest.fn(), sendXyz: jest.fn() }));
+
+beforeEach(() => {
+    jest.clearAllMocks();
+    (connectMidi as jest.Mock).mockReturnValue(mockDisconnectMidi);
+});
 
 test('renders the synth title and mode controls', async () => {
     global.fetch = jest.fn().mockResolvedValue({ json: async () => [] });
@@ -51,6 +58,15 @@ test('keeps the app usable when the sample manifest is unavailable', async () =>
     warn.mockRestore();
 });
 
+test('normalizes paths from older Windows sample manifests', async () => {
+    global.fetch = jest.fn().mockResolvedValue({ json: async () => ['\\samples\\test.wav'] });
+    render(<MemoryRouter><App /></MemoryRouter>);
+    await act(async () => { await Promise.resolve(); });
+    expect(mockDispatch).toHaveBeenCalledWith(expect.objectContaining({
+        type: 'synthesis/updateSamples', payload: [origin + '/samples/test.wav'],
+    }));
+});
+
 test('releases an optional OSC connection on unmount', async () => {
     const release = jest.fn();
     const { connectOsc } = require('./osc/socket');
@@ -62,4 +78,22 @@ test('releases an optional OSC connection on unmount', async () => {
     expect(connectOsc.mock.results[0].value).toBe(release);
     await act(async () => { view.unmount(); });
     expect(release).toHaveBeenCalledTimes(1);
+});
+
+test('owns one MIDI connection across route changes and releases it on unmount', async () => {
+    let navigate: ReturnType<typeof useNavigate>;
+    function Navigation() {
+        navigate = useNavigate();
+        return null;
+    }
+    global.fetch = jest.fn().mockResolvedValue({ json: async () => [] });
+    const view = render(<MemoryRouter><Navigation /><App /></MemoryRouter>);
+    await act(async () => { await Promise.resolve(); });
+    expect(connectMidi).toHaveBeenCalledTimes(1);
+    expect(connectMidi).toHaveBeenCalledWith(mockDispatch);
+    await act(async () => { navigate('/?ensemble=true&id=2'); });
+    expect(connectMidi).toHaveBeenCalledTimes(1);
+    expect(mockDisconnectMidi).not.toHaveBeenCalled();
+    await act(async () => { view.unmount(); });
+    expect(mockDisconnectMidi).toHaveBeenCalledTimes(1);
 });

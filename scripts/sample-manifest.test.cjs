@@ -18,12 +18,14 @@ for (const scenario of ['missing', 'empty', 'nested']) {
             fs.writeFileSync(path.join(samples, 'top.wav'), '');
             fs.writeFileSync(path.join(samples, 'folder', 'sound.mp3'), '');
             fs.writeFileSync(path.join(samples, 'folder', 'ignore.txt'), '');
+            fs.writeFileSync(path.join(samples, 'folder', 'sound.v2.WAV'), '');
+            fs.writeFileSync(path.join(samples, 'space #.mp3'), '');
         }
         const result = spawnSync(process.execPath, [script], { cwd: root, encoding: 'utf8' });
         assert.equal(result.status, 0, result.stderr);
         const manifest = JSON.parse(fs.readFileSync(path.join(samples, 'samples.json'), 'utf8'));
         assert.deepEqual(manifest.sort(), scenario === 'nested'
-            ? ['/samples/folder/sound.mp3', '/samples/top.wav']
+            ? ['/samples/folder/sound.mp3', '/samples/folder/sound.v2.WAV', '/samples/space%20%23.mp3', '/samples/top.wav']
             : []);
     });
 }

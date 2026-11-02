@@ -1,4 +1,3 @@
-import { mtf } from "./utils/core";
 import { formatCurve } from "./utils/tone";
 import { FMSynth } from "tone";
 import BaseSynth from "./BaseSynth";

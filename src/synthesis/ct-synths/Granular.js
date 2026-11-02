@@ -67,9 +67,14 @@ class Granular extends BaseSynth {
         this.envelope.triggerAttack(time, this.amplitude)
     }
 
-    off(time) {
-        this.envelope.triggerRelease()
-        this.endTime = time + this.envelope.release + 0.05
+    off(time = now()) {
+        const releaseTime = Math.max(time, this.time ?? time)
+        if (releaseTime > time) {
+            this.gain.gain.cancelScheduledValues(time)
+            this.gain.gain.setValueAtTime(0, time)
+        }
+        this.envelope.triggerRelease(releaseTime)
+        this.endTime = releaseTime + this.envelope.release + 0.05
         this.synth.stop(this.endTime)
         this.dispose(this.endTime)
     }
@@ -90,9 +95,12 @@ class Granular extends BaseSynth {
         this.synth.playbackRate = snap
     }
 
-    set begin(value) { this.#begin = this.#bufferLength * value }
+    set begin(value) {
+        this.#begin = this.#bufferLength * value
+        this.synth.set({loopStart: this.#begin})
+    }
     set end(value) { this.synth.set({loopEnd: this.#bufferLength * value}) }
-    set overlap(value) { this.synth.set({overlap: beatsToSeconds(value || 1/16)}) }
+    set overlap(value) { this.synth.set({overlap: beatsToSeconds(value ?? 1/16)}) }
 
     set rate(value) { 
         this.rateRamp.value = value

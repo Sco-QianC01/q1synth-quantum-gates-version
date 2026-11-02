@@ -4,23 +4,42 @@ import { gain } from './global';
 import { applyLegacyGates } from './legacyGates';
 import { formatSynthParams } from './mapping';
 import sound from './sound';
+import { noteOn, noteOff, allNotesOff, stopDrone } from '../performance/actions';
+import { formatQuantumParams, Routes } from '../patching/patchingSlice';
+import { getQuantumOutput, QuantumState } from '../quantum/quantumSlice';
+import type { RootState } from '../app/store';
 import type { SynthesisState } from './synthesisSlice';
 import {
     collapseSynth, loadState, play, setParam, setQubit, setQubitAxis,
     setRandomisedParams, setSample, setSampleError, setSynth, stop,
 } from './synthesisSlice';
 
-export const audioMiddleware: Middleware<{}, {synthesis: SynthesisState}> = ({ getState, dispatch }) => {
+type AudioState = { synthesis: SynthesisState; data?: { mode: string }; quantum?: QuantumState; patching?: Routes };
+export const audioMiddleware: Middleware<{}, AudioState> = ({ getState, dispatch }) => {
     sound.setSampleErrorHandler((hasError: boolean) => dispatch(setSampleError(hasError)));
     return next => action => {
-        const before = getState().synthesis;
+        const previous = getState();
+        const before = previous.synthesis;
         const result = next(action);
-        const state = getState().synthesis;
+        const root = getState();
+        const state = root.synthesis;
+        const quantum = root.data?.mode === 'quantum' && root.quantum && root.patching;
+        const mapped = () => quantum
+            ? formatQuantumParams(state, root.patching!, root.quantum!.program, getQuantumOutput(root as RootState))
+            : formatSynthParams(state.params, state.qubit);
 
-        if (action.type === play.type) {
+        if (previous.data?.mode !== root.data?.mode || action.type === allNotesOff.type) {
+            sound.allNotesOff();
+        } else if (action.type === noteOn.type) {
+            sound.mutate(mapped());
+            sound.noteOn(action.payload.id, action.payload.note, action.payload.velocity);
+        } else if (action.type === noteOff.type) {
+            sound.noteOff(action.payload);
+        } else if (action.type === stopDrone.type) {
+            sound.stopDrone();
+        } else if (action.type === play.type) {
             const qubit = applyLegacyGates(state.qubit, state.gates);
-            sound.on(formatSynthParams(state.params, qubit));
-            console.log('Updated Qubit:', qubit);
+            sound.on(quantum ? mapped() : formatSynthParams(state.params, qubit));
         } else if (action.type === stop.type) {
             sound.off();
         } else if (action.type === collapseSynth.type) {
@@ -30,16 +49,17 @@ export const audioMiddleware: Middleware<{}, {synthesis: SynthesisState}> = ({ g
                 state.measureTime,
             );
         } else if (action.type === setSynth.type && before !== state) {
-            sound.setType(state.synth);
+            sound.setType(state.synth, mapped());
+            if (state.synth === 'granular' && state.samples[state.sample]) sound.setBuffer(state.samples[state.sample]);
         } else if (action.type === setSample.type && before !== state && state.samples[state.sample]) {
             sound.setBuffer(state.samples[state.sample]);
         } else if (action.type === loadState.type && before !== state) {
-            sound.setType(state.synth);
+            sound.setType(state.synth, mapped());
             const samples = action.payload.samples;
             if (state.synth === 'granular' && samples && samples[state.sample]) {
                 sound.setBuffer(samples[state.sample]);
             }
-            sound.mutate(formatSynthParams(state.params, state.qubit));
+            sound.mutate(mapped());
         } else if (
             before !== state && [
                 setParam.type, setQubit.type, setQubitAxis.type, setRandomisedParams.type,
@@ -49,7 +69,9 @@ export const audioMiddleware: Middleware<{}, {synthesis: SynthesisState}> = ({ g
                 const volume = state.params.globalParams.find(param => param.id === 'volume');
                 if (volume) gain.gain.rampTo(mapToRange(volume.values[0], 0, 1, 0, 4), 0.1);
             }
-            sound.mutate(formatSynthParams(state.params, state.qubit));
+            sound.mutate(mapped());
+        } else if (quantum && (previous.quantum !== root.quantum || previous.patching !== root.patching)) {
+            sound.mutate(mapped(), action.type === 'quantum/setMeasurement' ? state.measureTime : 0.03);
         }
         return result;
     };

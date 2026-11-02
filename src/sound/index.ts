@@ -1,6 +1,5 @@
 import * as Tone from 'tone'
 import { Dictionary } from '../types'
-import { makeSynth } from './synths'
 
 export interface SynthArgs extends Dictionary {
     freq: number
@@ -26,12 +25,8 @@ export interface SynthArgs extends Dictionary {
 }
 
 async function startAudio() : Promise<void> {
-    console.log('starting audio')
     await Tone.start()
-    console.log('audio is running')
     window.removeEventListener('click', startAudio)
 }
-
-export const synth = makeSynth()
 
 window.addEventListener('click', startAudio)

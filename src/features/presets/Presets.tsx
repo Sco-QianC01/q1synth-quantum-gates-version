@@ -1,11 +1,20 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useAppSelector, useAppDispatch } from '../../app/hooks';
 import { getState, loadState, getDisabled } from '../../synthesis/synthesisSlice';
-import { getMidiStatus, getActiveMidiInput } from '../../midi/midiSlice'
+import { getMidiStatus, getActiveMidiInput, getMidiConnectionRevision } from '../../midi/midiSlice'
 import { WebMidi, ControlChangeMessageEvent } from 'webmidi';
 import { midiMap } from '../../midi/midiMap'
 
 import styles from './Presets.module.css'
+
+function readPresets() {
+    try {
+        const presets = JSON.parse(localStorage.getItem('q1synth') || '{}')
+        return presets && typeof presets === 'object' && !Array.isArray(presets) ? presets : {}
+    } catch {
+        return {}
+    }
+}
 
 export function Presets() {
     const dispatch = useAppDispatch()
@@ -14,12 +23,11 @@ export function Presets() {
     const appState = useAppSelector(getState)
     const midiIsEnabled = useAppSelector(getMidiStatus)
     const midiInput = useAppSelector(getActiveMidiInput)
+    const midiConnectionRevision = useAppSelector(getMidiConnectionRevision)
     const [stored, setStored] = useState({})
 
     useEffect(() => {
-        const local = localStorage.getItem('q1synth') || '{}'
-        local === '{}' && localStorage.setItem('q1synth', JSON.stringify({}));
-        setStored(JSON.parse(local))
+        setStored(readPresets())
     }, []);
 
     const handleSave = (i: number) => {
@@ -30,10 +38,10 @@ export function Presets() {
     }
 
     const handleLoad = useCallback((i: number) => {
-        const local = localStorage.getItem('q1synth') || "{}"
-        const presets = JSON.parse(local)
-        presets[i] && setActivePreset(i);
-        presets[i] && dispatch(loadState(presets[i]));
+        const preset = readPresets()[i]
+        if (!preset || typeof preset !== 'object' || Array.isArray(preset)) return
+        setActivePreset(i);
+        dispatch(loadState(preset));
     }, [dispatch])
 
     useEffect(() => {
@@ -50,7 +58,7 @@ export function Presets() {
         }
         input.addListener('controlchange', listener)
         return () => { input.removeListener('controlchange', listener) }
-    }, [midiIsEnabled, midiInput, disabled, handleLoad])
+    }, [midiIsEnabled, midiInput, midiConnectionRevision, disabled, handleLoad])
 
     return (
         <div className={styles.container}>

@@ -68,7 +68,7 @@ test('sends the selected measured bit to the existing voice only when requested'
 test('shows engine errors and prevents invalid controlled gates', () => {
     const view = render(<CircuitPanel {...props()} program={{ qubits: [program.qubits[0]], gates: [{ id: 'bad', gate: 'CX', target: 'a', control: 'a' }] }} />);
     fireEvent.click(view.getByLabelText('运行电路'));
-    expect(view.getByRole('alert')).toHaveTextContent('Invalid gate');
+    expect(view.getByRole('alert')).toHaveTextContent('Invalid quantum program');
     fireEvent.change(view.getByLabelText('门类型'), { target: { value: 'CX' } });
     expect(view.getByLabelText('添加门')).toBeDisabled();
 });

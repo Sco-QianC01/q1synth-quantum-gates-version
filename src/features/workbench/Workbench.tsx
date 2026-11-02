@@ -1,0 +1,327 @@
+import React, { useEffect, useRef, useState } from 'react';
+import * as Tone from 'tone';
+import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
+import { faAtom, faCodeBranch, faSliders, faWaveSquare, faSave, faFolderOpen, faDownload, faPlus, faTrash, faArrowUp, faArrowDown, faStop, faPlay, faRotateLeft, faDice, faMinus } from '@fortawesome/free-solid-svg-icons';
+import { useAppDispatch, useAppSelector } from '../../app/hooks';
+import { setMode } from '../../data/dataSlice';
+import { setActiveInput } from '../../midi/midiSlice';
+import { addQubit, removeQubit, setQubitAngle, addGate, removeGate, moveGate, getQuantumOutput, setMeasurement, clearMeasurement, replaceProgram } from '../../quantum/quantumSlice';
+import { quantumGateNames, QuantumGate } from '../../quantum/model';
+import { sampleCircuit } from '../../quantum/engine';
+import { components, Component, setRoute, disconnectRoute, replaceRoutes, formatQuantumParams } from '../../patching/patchingSlice';
+import { loadState, setSynth, setParam, setSample, setMeasureTime, updateSamples, play, SynthType, Param } from '../../synthesis/synthesisSlice';
+import { scaleParamValue } from '../../synthesis/mapping';
+import { noteOn, noteOff, allNotesOff, stopDrone } from '../../performance/actions';
+import { usePerformanceInput } from '../../performance/usePerformanceInput';
+import { decodeProject, encodeProject, Project, storageKey } from '../../project/project';
+import { setProjectName, setSavedProject, markStorageRead } from '../../project/projectSlice';
+import BlochView from './BlochView';
+import './Workbench.css';
+
+const tabs = [
+    { id: 'qubits', label: '量子位', icon: faAtom },
+    { id: 'circuit', label: '电路', icon: faCodeBranch },
+    { id: 'patch', label: '连线', icon: faSliders },
+    { id: 'sound', label: '声音', icon: faWaveSquare },
+] as const;
+const synthLabels: Record<SynthType, string> = { fm: 'FM', granular: '颗粒', subtractive: '减法' };
+const keyLabels = ['Z', 'S', 'X', 'D', 'C', 'V', 'G', 'B', 'H', 'N', 'J', 'M', 'Q', '2', 'W', '3', 'E', 'R', '5', 'T', '6', 'Y', '7', 'U', ''];
+const noteNames = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+const labelComponent = (component: Component) => component === 'p1' ? 'P(1)' : component === 'radius' ? 'r' : component;
+function sampleName(url: string) {
+    const name = url.split('/').pop() || url;
+    try { return decodeURIComponent(name); } catch { return name; }
+}
+
+export default function Workbench() {
+    const dispatch = useAppDispatch();
+    const synthesis = useAppSelector(state => state.synthesis);
+    const quantum = useAppSelector(state => state.quantum);
+    const routes = useAppSelector(state => state.patching);
+    const midi = useAppSelector(state => state.midi);
+    const projectState = useAppSelector(state => state.project);
+    const { name, saved } = projectState;
+    const output = useAppSelector(getQuantumOutput);
+    const program = quantum.program;
+    const [tab, setTab] = useState<typeof tabs[number]['id']>('qubits');
+    const [selected, setSelected] = useState('q0');
+    const [status, setStatus] = useState('');
+    const [audioReady, setAudioReady] = useState(false);
+    const [drone, setDrone] = useState(false);
+    const [baseNote, setBaseNote] = useState(48);
+    const [gate, setGate] = useState<QuantumGate>('H');
+    const [control, setControl] = useState('');
+    const [angle, setAngle] = useState(90);
+    const file = useRef<HTMLInputElement>(null);
+    const pointerNotes = useRef(new Map<number, number>());
+    const restored = useRef(false);
+    const active = program.qubits.find(qubit => qubit.id === selected) || program.qubits[0];
+    const index = program.qubits.indexOf(active);
+    const vector = output.blochVectors[index];
+    const values = formatQuantumParams(synthesis, routes, program, output);
+    const snapshot = encodeProject(name, program, routes, synthesis);
+    const controlled = ['CX', 'CZ', 'SWAP'].includes(gate);
+    const rotating = ['Rx', 'Ry', 'Rz'].includes(gate);
+    const controlId = program.qubits.find(q => q.id === control && q.id !== active.id)?.id ||
+        program.qubits.find(q => q.id !== active.id)?.id || '';
+    const arm = () => {
+        void Tone.start().then(() => setAudioReady(true)).catch(() => setStatus('音频启动失败，请重新尝试'));
+    };
+    const input = usePerformanceInput({
+        inputId: midi.activeInputID, connectionRevision: midi.connectionRevision || 0, baseNote,
+        onNoteOn: (id, note, velocity) => { arm(); dispatch(noteOn({ id, note, velocity })); },
+        onNoteOff: id => { dispatch(noteOff(id)); },
+        onAllNotesOff: () => { dispatch(allNotesOff()); setDrone(false); },
+    });
+    const panic = () => { input.releaseAll(); setDrone(false); };
+    const restore = (project: Project) => {
+        panic();
+        dispatch(setSynth(project.synthesis.synth));
+        dispatch((dispatch, getState) => {
+            const source = project.synthesis.sampleSource && new URL(project.synthesis.sampleSource, window.location.origin).href;
+            if (source) dispatch(updateSamples([source]));
+            const current = getState().synthesis;
+            const sample = source ? current.samples.indexOf(source) : project.synthesis.sample;
+            dispatch(loadState({ ...current, ...project.synthesis, sample, gates: [] }));
+        });
+        dispatch(setParam({ id: 'volume', valuesI: 0, value: project.synthesis.params.globalParams[0].values[0] }));
+        dispatch(replaceProgram(project.program));
+        dispatch(replaceRoutes(project.routes));
+        setSelected(project.program.qubits[0].id);
+        dispatch(setProjectName(project.name));
+        dispatch((dispatch, getState) => {
+            const state = getState();
+            dispatch(setSavedProject(encodeProject(project.name, state.quantum.program, state.patching, state.synthesis)));
+        });
+        setStatus('工程已载入');
+    };
+    useEffect(() => {
+        if (restored.current || projectState.storageRead) return;
+        restored.current = true;
+        dispatch(markStorageRead());
+        try {
+            const stored = localStorage.getItem(storageKey);
+            if (stored) restore(decodeProject(stored));
+        } catch { setStatus('本地工程无法读取，原记录已保留'); }
+        // Load once; live edits must not be replaced on later store updates.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+    const save = () => {
+        try { localStorage.setItem(storageKey, snapshot); dispatch(setSavedProject(snapshot)); setStatus('工程已保存'); }
+        catch { setStatus('保存失败，浏览器存储不可用'); }
+    };
+    const exportProject = () => {
+        const url = URL.createObjectURL(new Blob([snapshot], { type: 'application/json' }));
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.download = `${name.replace(/[\\/:*?"<>|]/g, '_') || 'Q1Synth'}.q1synth.json`;
+        anchor.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+    };
+    const importProject = async (event: React.ChangeEvent<HTMLInputElement>) => {
+        const source = event.target.files?.[0];
+        event.target.value = '';
+        if (!source) return;
+        try {
+            if (source.size > 1024 * 1024) throw new Error('工程文件超过 1 MB');
+            const project = decodeProject(await source.text());
+            if (snapshot !== saved && !window.confirm('载入工程将替换当前未保存的设置，是否继续？')) return;
+            restore(project);
+        } catch (error) { setStatus(error instanceof Error ? error.message : '工程载入失败'); }
+    };
+    const measure = () => {
+        try { dispatch(setMeasurement(sampleCircuit(program))); }
+        catch { setStatus('测量失败，请检查电路'); }
+    };
+    const paramSlider = (param: Param, endpoint: number, suffix = '') => <input
+        type="range" min="0" max="1" step="0.001" value={param.values[endpoint]}
+        aria-label={`${param.type}${suffix}`} onChange={event => dispatch(setParam({ id: param.id, valuesI: endpoint, value: Number(event.target.value) }))} />;
+    const params = [...synthesis.params.xParams, ...synthesis.params.yParams, ...synthesis.params.zParams];
+    const patchRows = (compact: boolean) => <div className={`route-table ${compact ? 'compact' : ''}`}>
+        {(compact ? params.filter(param => ['n', 'modi', 'harm', 'pan', 'reverb'].includes(param.id)) : params).map(param => {
+            const route = routes.find(item => item.param === param.id && program.qubits.some(q => q.id === item.qubit));
+            return <div className="route-row" key={param.id}>
+                <label>{param.type}<output>{values[param.id]}</output></label>
+                <select aria-label={`${param.type}来源`} value={route ? `${route.qubit}:${route.component}` : ''}
+                    onChange={event => {
+                        if (!event.target.value) dispatch(disconnectRoute(param.id));
+                        else {
+                            const split = event.target.value.lastIndexOf(':');
+                            dispatch(setRoute({ param: param.id, qubit: event.target.value.slice(0, split), component: event.target.value.slice(split + 1) as Component }));
+                        }
+                    }}>
+                    <option value="">固定</option>
+                    {program.qubits.map((qubit, i) => components.map(component =>
+                        <option key={`${qubit.id}:${component}`} value={`${qubit.id}:${component}`}>q{i} · {labelComponent(component)}</option>))}
+                </select>
+                <div className="endpoint"><span>A</span>{paramSlider(param, 0, '范围 A')}<output>{scaleParamValue(param, param.values[0])}</output></div>
+                <div className="endpoint"><span>B</span>{paramSlider(param, 1, '范围 B')}<output>{scaleParamValue(param, param.values[1])}</output></div>
+            </div>;
+        })}
+    </div>;
+    const envelope = (group: 'envParams' | 'modEnvParams', title: string) => <fieldset className="envelope">
+        <legend>{title}</legend>
+        {synthesis.params[group].map(param => <label key={param.id}>{param.type}{paramSlider(param, 0, title)}<output>{scaleParamValue(param, param.values[0])}{param.id.endsWith('s') ? '' : ' s'}</output></label>)}
+    </fieldset>;
+    let whiteIndex = 0;
+    return <div className="workbench">
+        <header className="wb-header">
+            <h1>量子合成器 <span>Q1Synth</span></h1>
+            <div className="project-tools">
+                <span title={snapshot === saved ? '已保存' : '未保存'} className={`save-dot ${snapshot === saved ? 'saved' : ''}`} />
+                <input aria-label="工程名称" maxLength={80} value={name} onChange={event => dispatch(setProjectName(event.target.value))} />
+                <button title="保存工程" aria-label="保存工程" onClick={save}><FontAwesomeIcon icon={faSave} /></button>
+                <button title="打开工程" aria-label="打开工程" onClick={() => file.current?.click()}><FontAwesomeIcon icon={faFolderOpen} /></button>
+                <button title="导出工程" aria-label="导出工程" onClick={exportProject}><FontAwesomeIcon icon={faDownload} /></button>
+                <input ref={file} type="file" accept=".json,.q1synth" onChange={importProject} hidden />
+            </div>
+            <button className="legacy-link" onClick={() => dispatch(setMode('advanced'))}>经典视图</button>
+        </header>
+        <div className="wb-body">
+            <nav className="wb-nav" aria-label="工作台">
+                {tabs.map(item => <button key={item.id} aria-pressed={tab === item.id} onClick={() => setTab(item.id)}>
+                    <FontAwesomeIcon icon={item.icon} /><span>{item.label}</span>
+                </button>)}
+            </nav>
+            <main className="wb-main">
+                <div className="wb-toolbar">
+                    <div className="engine-tabs" aria-label="声音引擎">{(['fm', 'granular', 'subtractive'] as const).map(synth =>
+                        <button key={synth} aria-pressed={synthesis.synth === synth} onClick={() => dispatch(setSynth(synth))}>{synthLabels[synth]}</button>)}</div>
+                    <span className="runtime-status"><i className={audioReady ? 'on' : ''} />{audioReady ? '音频已启动' : '音频待机'}<span>{program.qubits.length} QUBITS</span></span>
+                </div>
+                <div className="wb-content">
+                    <div className="qubit-strip">
+                        {program.qubits.map((qubit, i) => <button key={qubit.id} aria-pressed={active.id === qubit.id} onClick={() => setSelected(qubit.id)}>
+                            q{i}<span>{(output.marginalProbabilities[i] * 100).toFixed(0)}%</span>
+                        </button>)}
+                        <button title="添加量子位" aria-label="添加量子位" disabled={program.qubits.length >= 6} onClick={() => dispatch(addQubit())}><FontAwesomeIcon icon={faPlus} /></button>
+                    </div>
+                    {tab === 'qubits' && <div className="qubits-view">
+                        <section className="preparation">
+                            <header><h2>初始态 · q{index}</h2><button title="删除量子位" aria-label="删除量子位" disabled={program.qubits.length === 1} onClick={() => {
+                                if (program.gates.some(g => g.target === active.id || g.control === active.id) && !window.confirm('删除量子位及其关联门，是否继续？')) return;
+                                dispatch(removeQubit(active.id));
+                            }}><FontAwesomeIcon icon={faTrash} /></button></header>
+                            {(['theta', 'phi'] as const).map((axis, i) => <label className={`angle angle-${i}`} key={axis}>
+                                <span>{['θ', 'φ'][i]}</span><input aria-label={`q${index} ${axis}`} type="range" min={axis === 'theta' ? 0 : -180} max="180" step="1"
+                                    value={active[axis] * 180 / Math.PI} onChange={event => dispatch(setQubitAngle({ id: active.id, axis, value: Number(event.target.value) * Math.PI / 180 }))} />
+                                <output>{(active[axis] * 180 / Math.PI).toFixed(0)}°</output>
+                            </label>)}
+                            <h2>参数连线</h2>{patchRows(true)}
+                        </section>
+                        <section className="state-view">
+                            <header><h2>q{index}</h2><span>{quantum.measurement ? '测量态' : '电路输出'}</span></header>
+                            <BlochView vector={vector} label={`q${index}`} onRotate={(theta: number, phi: number) => {
+                                dispatch(setQubitAngle({ id: active.id, axis: 'theta', value: active.theta + theta }));
+                                const azimuth = ((active.phi + phi + 3 * Math.PI) % (2 * Math.PI)) - Math.PI;
+                                dispatch(setQubitAngle({ id: active.id, axis: 'phi', value: azimuth }));
+                            }} />
+                            <div className="vector-values">{(['x', 'y', 'z', 'radius'] as const).map(axis =>
+                                <span key={axis}><b>{axis === 'radius' ? 'r' : axis}</b>{vector[axis].toFixed(3)}</span>)}</div>
+                        </section>
+                        <aside className="state-readout"><h2>联合概率</h2><div className="probability-list">
+                            {output.probabilities.map((probability, i) => probability > 0.000001 && <div key={i}>
+                                <code>|{i.toString(2).padStart(program.qubits.length, '0')}⟩</code><meter min="0" max="1" value={probability} /><span>{(probability * 100).toFixed(1)}%</span>
+                            </div>)}
+                        </div><span className="basis-order">q{program.qubits.length - 1} … q0</span></aside>
+                    </div>}
+                    {tab === 'circuit' && <section className="circuit-view">
+                        <header><h2>电路编排</h2><span>{program.gates.length} / 128</span></header>
+                        <div className="gate-tools">
+                            <label>量子门<select aria-label="量子门" value={gate} onChange={event => setGate(event.target.value as QuantumGate)}>{quantumGateNames.map(item => <option key={item}>{item}</option>)}</select></label>
+                            <label>目标<select aria-label="目标量子位" value={active.id} onChange={event => setSelected(event.target.value)}>{program.qubits.map((qubit, i) => <option key={qubit.id} value={qubit.id}>q{i}</option>)}</select></label>
+                            {controlled && <label>{gate === 'SWAP' ? '交换位' : '控制'}<select aria-label={gate === 'SWAP' ? '交换量子位' : '控制量子位'} value={controlId} onChange={event => setControl(event.target.value)}>{program.qubits.filter(q => q.id !== active.id).map(qubit => <option key={qubit.id} value={qubit.id}>q{program.qubits.indexOf(qubit)}</option>)}</select></label>}
+                            {rotating && <label>角度 °<input aria-label="量子门角度" type="number" value={angle} onChange={event => setAngle(Number(event.target.value))} /></label>}
+                            <button aria-label="添加量子门" title="添加量子门" disabled={program.gates.length >= 128 || (controlled && !controlId) || !Number.isFinite(angle)}
+                                onClick={() => dispatch(addGate({ gate, target: active.id, ...(controlled ? { control: controlId } : {}), ...(rotating ? { angle: angle * Math.PI / 180 } : {}) }))}><FontAwesomeIcon icon={faPlus} /> 添加</button>
+                            <button onClick={() => {
+                                if (program.gates.length && !window.confirm('载入 Bell 电路将替换当前电路，是否继续？')) return;
+                                dispatch(replaceProgram({ qubits: [{ id: 'q0', theta: 0, phi: 0, lambda: 0 }, { id: 'q1', theta: 0, phi: 0, lambda: 0 }], gates: [{ id: 'bell-h', gate: 'H', target: 'q0' }, { id: 'bell-cx', gate: 'CX', control: 'q0', target: 'q1' }] }));
+                                dispatch(replaceRoutes(routes.filter(route => route.qubit === 'q0' || route.qubit === 'q1')));
+                            }}>Bell</button>
+                        </div>
+                        <div className="circuit-scroll"><div className="circuit-wires" style={{ minWidth: Math.max(440, 70 + program.gates.length * 66) }}>
+                            {program.gates.map((operation, i) => {
+                                if (!operation.control) return null;
+                                const from = program.qubits.findIndex(q => q.id === operation.control);
+                                const to = program.qubits.findIndex(q => q.id === operation.target);
+                                return <span aria-hidden="true" key={operation.id} className="circuit-connection"
+                                    style={{ left: 64 + i * 66 + 33, top: Math.min(from, to) * 52 + 26, height: Math.abs(to - from) * 52 }} />;
+                            })}
+                            {program.qubits.map((qubit, i) => <div className="circuit-wire" key={qubit.id}><strong>q{i}</strong>
+                                {program.gates.map(operation => <span key={operation.id} className={`wire-cell ${operation.control === qubit.id ? 'control' : ''}`}>
+                                    {operation.target === qubit.id ? <b>{operation.gate === 'SWAP' ? '×' : operation.gate}</b> : operation.control === qubit.id ? operation.gate === 'SWAP' ? '×' : '●' : ''}
+                                </span>)}
+                            </div>)}
+                        </div></div>
+                        <ol className="gate-list">{program.gates.map((operation, i) => <li key={operation.id}>
+                            <span className="gate-number">{String(i + 1).padStart(2, '0')}</span><b>{operation.gate}</b>
+                            <span>{operation.control ? `q${program.qubits.findIndex(q => q.id === operation.control)} ${operation.gate === 'SWAP' ? '↔' : '→'} ` : ''}q{program.qubits.findIndex(q => q.id === operation.target)}{operation.angle !== undefined ? ` · ${(operation.angle * 180 / Math.PI).toFixed(1)}°` : ''}</span>
+                            <button aria-label={`上移门 ${i + 1}`} title="上移" disabled={i === 0} onClick={() => dispatch(moveGate({ id: operation.id, direction: -1 }))}><FontAwesomeIcon icon={faArrowUp} /></button>
+                            <button aria-label={`下移门 ${i + 1}`} title="下移" disabled={i === program.gates.length - 1} onClick={() => dispatch(moveGate({ id: operation.id, direction: 1 }))}><FontAwesomeIcon icon={faArrowDown} /></button>
+                            <button aria-label={`删除门 ${i + 1}`} title="删除门" onClick={() => dispatch(removeGate(operation.id))}><FontAwesomeIcon icon={faTrash} /></button>
+                        </li>)}</ol>
+                    </section>}
+                    {tab === 'patch' && <section className="patch-view"><header><h2>声音参数连线</h2><span>A → B</span></header>{patchRows(false)}</section>}
+                    {tab === 'sound' && <section className="sound-view"><header><h2>{synthLabels[synthesis.synth]}</h2></header>
+                        {synthesis.synth === 'granular' && <label className="sample-select">采样<select aria-label="采样" value={synthesis.sample} onChange={event => dispatch(setSample(Number(event.target.value)))}>
+                            {synthesis.samples.map((url, i) => <option key={url} value={i}>{sampleName(url)}</option>)}</select></label>}
+                        {synthesis.sampleError && synthesis.synth === 'granular' && <p role="alert">采样载入失败，请选择其他采样</p>}
+                        <div className="sound-envelopes">{envelope('envParams', '振幅包络')}{synthesis.synth === 'fm' && envelope('modEnvParams', '调制包络')}</div>
+                        {patchRows(false)}
+                    </section>}
+                </div>
+                <section className="performance" aria-label="演奏控制">
+                    <div className="performance-toolbar">
+                        <label className="midi-select">MIDI<select aria-label="MIDI 输入" value={midi.activeInputID} onChange={event => dispatch(setActiveInput(event.target.value))}>
+                            <option value="">{midi.isEnabled ? '无设备' : '不可用'}</option>{midi.inputs.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+                        <div className="octave"><button aria-label="降低八度" title="降低八度" disabled={baseNote <= 12} onClick={() => { panic(); setBaseNote(baseNote - 12); }}><FontAwesomeIcon icon={faMinus} /></button><span>C{baseNote / 12 - 1}</span><button aria-label="升高八度" title="升高八度" disabled={baseNote >= 96} onClick={() => { panic(); setBaseNote(baseNote + 12); }}><FontAwesomeIcon icon={faPlus} /></button></div>
+                        <button className="drone-button" aria-pressed={drone} onClick={() => { arm(); dispatch(drone ? stopDrone() : play()); setDrone(!drone); }}><FontAwesomeIcon icon={drone ? faStop : faPlay} /> 持续音</button>
+                        <button className="panic" aria-label="全部停音" title="全部停音" onClick={panic}><FontAwesomeIcon icon={faStop} /> 停音</button>
+                        <label className="master-volume">音量{paramSlider(synthesis.params.globalParams[0], 0)}</label>
+                    </div>
+                    <div className="performance-bottom">
+                        <div className="keyboard-scroll"><div className="piano" aria-label="屏幕键盘">
+                            {Array.from({ length: 25 }, (_, offset) => {
+                                const note = baseNote + offset;
+                                const black = [1, 3, 6, 8, 10].includes(note % 12);
+                                const position = whiteIndex;
+                                if (!black) whiteIndex++;
+                                return <button key={note} className={`piano-key ${black ? 'black' : 'white'} ${input.heldNotes.includes(note) ? 'held' : ''}`}
+                                    style={black ? { left: `calc(${position * 100 / 15}% - 2.1%)` } : undefined}
+                                    data-midi-note={note}
+                                    aria-label={`${noteNames[note % 12]}${Math.floor(note / 12) - 1}`} aria-pressed={input.heldNotes.includes(note)}
+                                    onPointerDown={event => { event.preventDefault(); event.currentTarget.setPointerCapture(event.pointerId); pointerNotes.current.set(event.pointerId, note); input.press(`pointer:${event.pointerId}`, note, 0.85); }}
+                                    onPointerMove={event => {
+                                        if (!pointerNotes.current.has(event.pointerId)) return;
+                                        const key = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-midi-note]');
+                                        const next = key ? Number(key.getAttribute('data-midi-note')) : -1;
+                                        if (pointerNotes.current.get(event.pointerId) === next) return;
+                                        pointerNotes.current.set(event.pointerId, next);
+                                        if (next >= 0) input.press(`pointer:${event.pointerId}`, next, 0.85);
+                                        else input.release(`pointer:${event.pointerId}`);
+                                    }}
+                                    onPointerUp={event => { pointerNotes.current.delete(event.pointerId); input.release(`pointer:${event.pointerId}`); }}
+                                    onPointerCancel={event => { pointerNotes.current.delete(event.pointerId); input.release(`pointer:${event.pointerId}`); }}
+                                    onLostPointerCapture={event => { pointerNotes.current.delete(event.pointerId); input.release(`pointer:${event.pointerId}`); }}
+                                    onKeyDown={event => { if ((event.key === ' ' || event.key === 'Enter') && !event.repeat) { event.preventDefault(); input.press(`button:${note}`, note, 0.85); } }}
+                                    onKeyUp={event => { if (event.key === ' ' || event.key === 'Enter') input.release(`button:${note}`); }}
+                                    onBlur={() => input.release(`button:${note}`)}>
+                                    {!black && offset % 12 === 0 && <small>C{Math.floor(note / 12) - 1}</small>}<span>{keyLabels[offset]}</span>
+                                </button>;
+                            })}
+                        </div></div>
+                        <div className="measure-controls">
+                            <label>过渡<input aria-label="测量过渡秒数" type="number" min="0.01" max="30" step="0.1" value={synthesis.measureTime}
+                                onChange={event => { const value = Number(event.target.value); if (value >= 0.01 && value <= 30) dispatch(setMeasureTime(value)); }} />s</label>
+                            <button className="measure-button" onClick={measure}><FontAwesomeIcon icon={faDice} /> 测量 Z</button>
+                            <button aria-label="恢复电路输出" title="恢复电路输出" onClick={() => dispatch(clearMeasurement())}><FontAwesomeIcon icon={faRotateLeft} /></button>
+                            <output aria-label="测量结果">{quantum.measurement ? `|${[...quantum.measurement].reverse().join('')}⟩` : '—'}</output>
+                        </div>
+                    </div>
+                </section>
+                <footer className="wb-footer"><span role="status">{status || (snapshot === saved ? '已保存' : '未保存')}</span><span>{input.heldNotes.length} NOTES · {synthesis.synth.toUpperCase()}</span></footer>
+            </main>
+        </div>
+    </div>;
+}

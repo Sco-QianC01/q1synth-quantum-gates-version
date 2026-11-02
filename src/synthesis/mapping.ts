@@ -3,10 +3,13 @@ import { blendBetweenValues, mapToRange, roundToNearestX } from '../functions/ut
 
 function calculateParamValue(param: Param, angle: number) {
     const interpolated = blendBetweenValues(angle, param.values, [0, 180]);
-    const scaled = mapToRange(interpolated, 0, 1, param.min, param.max);
+    return { id: param.id, value: scaleParamValue(param, interpolated) };
+}
+
+export function scaleParamValue(param: Param, normalized: number): number {
+    const scaled = mapToRange(Math.max(0, Math.min(1, normalized)), 0, 1, param.min, param.max);
     const rounded = param.step ? roundToNearestX(scaled, param.step) : Math.round(scaled * 100) / 100;
-    const value = param.type === '音符' ? [0, 2, 3, 5, 7, 9, 10, 12][Math.floor(rounded)] + 36 : rounded;
-    return { id: param.id, value };
+    return param.id === 'n' ? [0, 2, 3, 5, 7, 9, 10, 12][Math.floor(rounded)] + 36 : rounded;
 }
 
 export function formatSynthParams(params: {[key: string]: Param[]}, qubit: Coordinates) {
