@@ -1,5 +1,5 @@
 import { formatQuantumParams, sourceValue } from './patchingSlice';
-import reducer from '../synthesis/synthesisSlice';
+import reducer, { setParam, setSynth } from '../synthesis/synthesisSlice';
 import { runCircuit, QuantumProgram } from '../quantum/engine';
 
 const program: QuantumProgram = {
@@ -15,4 +15,44 @@ test('mixed local states map to midpoint axes and retain radius zero', () => {
     expect(values.n).toBe(43);
     expect(values.a).toBe(0.2);
     expect(values.r).toBe(4);
+});
+
+test.each(['fm', 'subtractive'] as const)('%s measurement follows the classic exponential frequency glide', synth => {
+    const synthesis = reducer(reducer(undefined, { type: 'init' }), setSynth(synth));
+    const routes = [{ param: 'n', qubit: 'a', component: 'z' as const }];
+    const from = [{ x: 0, y: 0, z: 1, radius: 1 }, { x: 0, y: 0, z: 1, radius: 1 }];
+    const to = [{ x: 0, y: 0, z: -1, radius: 1 }, from[1]];
+    const output = runCircuit(program);
+    const values = formatQuantumParams(synthesis, routes, program, output, { from, to, progress: 0.37 });
+    const frequency = (note: number) => 440 * 2 ** ((note - 69) / 12);
+    expect(frequency(values.n)).toBeCloseTo(frequency(48) * (frequency(36) / frequency(48)) ** 0.37, 7);
+    expect(Math.abs(values.n - Math.round(values.n))).toBeGreaterThan(0.01);
+    expect(formatQuantumParams(synthesis, routes, program, output, { from, to, progress: 0 }).n).toBe(48);
+    expect(formatQuantumParams(synthesis, routes, program, output, { from, to, progress: 1 }).n).toBe(36);
+});
+
+test('granular measurement retains the classic shorter cents ramp', () => {
+    const synthesis = reducer(reducer(undefined, { type: 'init' }), setSynth('granular'));
+    const routes = [{ param: 'n', qubit: 'a', component: 'z' as const }];
+    const from = [{ x: 0, y: 0, z: 1, radius: 1 }, { x: 0, y: 0, z: 1, radius: 1 }];
+    const to = [{ x: 0, y: 0, z: -1, radius: 1 }, from[1]];
+    const values = formatQuantumParams(synthesis, routes, program, runCircuit(program), { from, to, progress: 0.05 });
+    expect(values.n).toBe(42);
+    expect(formatQuantumParams(synthesis, routes, program, runCircuit(program), { from, to, progress: 0.1 }).n).toBe(36);
+});
+
+test('measurement octave changes retain the continuous physical pitch', () => {
+    let synthesis = reducer(undefined, { type: 'init' });
+    synthesis = reducer(synthesis, setParam({ id: 'oct', valuesI: 0, value: 0 }));
+    synthesis = reducer(synthesis, setParam({ id: 'oct', valuesI: 1, value: 1 }));
+    const routes = [
+        { param: 'n', qubit: 'a', component: 'z' as const },
+        { param: 'oct', qubit: 'a', component: 'z' as const },
+    ];
+    const from = [{ x: 0, y: 0, z: 1, radius: 1 }, { x: 0, y: 0, z: 1, radius: 1 }];
+    const to = [{ x: 0, y: 0, z: -1, radius: 1 }, from[1]];
+    const output = runCircuit(program);
+    const values = formatQuantumParams(synthesis, routes, program, output, { from, to, progress: 0.5 });
+    const frequency = (note: number, octave: number) => 440 * 2 ** ((note + (Math.floor(octave) - 5) * 12 - 69) / 12);
+    expect(frequency(values.n, values.oct)).toBeCloseTo(Math.sqrt(frequency(48, 7) * frequency(36, 3)), 7);
 });

@@ -9,7 +9,7 @@ jest.mock('./sound', () => ({
         setBuffer: jest.fn(),
         setSampleErrorHandler: jest.fn(),
         noteOn: jest.fn(), noteOff: jest.fn(), allNotesOff: jest.fn(),
-        startMeasurement: jest.fn(), stopMeasurement: jest.fn(),
+        startMeasurement: jest.fn(), stopMeasurement: jest.fn(), updateMeasurement: jest.fn(),
     },
 }));
 
@@ -222,6 +222,40 @@ test('an accepted idle transition starts audio once and stays continuous through
     expect(sound.stopMeasurement).toHaveBeenCalledTimes(1);
     expect(sound.off).not.toHaveBeenCalled();
     expect(sound.allNotesOff).not.toHaveBeenCalled();
+});
+
+test('animation frames cache the current values without restarting the scheduled audio sweep', () => {
+    const store = makeQuantumStore();
+    store.dispatch(measurement(store, true));
+    expect(sound.updateMeasurement).toHaveBeenLastCalledWith(
+        expect.objectContaining({ n: 48 }), expect.objectContaining({ n: 36 }), 2, 0,
+    );
+    jest.clearAllMocks();
+    for (const progress of [0.1, 0.2, 0.5, 0.9]) {
+        store.dispatch(advanceMeasurement({ id: 'shot', progress }));
+    }
+    expect(sound.mutate).not.toHaveBeenCalled();
+    expect((sound.updateMeasurement as jest.Mock).mock.calls.every(call => call.length === 1)).toBe(true);
+    store.dispatch(finishMeasurement('shot'));
+    expect(sound.updateMeasurement).toHaveBeenLastCalledWith(
+        expect.objectContaining({ n: 36 }), expect.objectContaining({ n: 48 }), 0.4, 0.3,
+    );
+});
+
+test('a parameter edit retargets only the remaining measurement time', () => {
+    const store = makeQuantumStore();
+    store.dispatch(measurement(store));
+    store.dispatch(advanceMeasurement({ id: 'shot', progress: 0.75 }));
+    jest.clearAllMocks();
+    store.dispatch(setParam({ id: 'pan', valuesI: 0, value: 0.2 }));
+    expect(sound.updateMeasurement).toHaveBeenLastCalledWith(
+        expect.anything(), expect.objectContaining({ n: 36 }), 0.5, 0,
+    );
+    jest.clearAllMocks();
+    store.dispatch(noteOn({ id: 'key', note: 60, velocity: 1 }));
+    expect(sound.mutate).not.toHaveBeenCalled();
+    expect(sound.updateMeasurement).toHaveBeenCalledTimes(1);
+    expect((sound.updateMeasurement as jest.Mock).mock.calls[0]).toHaveLength(1);
 });
 
 test.each(['finish', 'cancel', 'restore', 'program', 'preset'])(

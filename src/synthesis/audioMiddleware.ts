@@ -24,8 +24,10 @@ export const audioMiddleware: Middleware<{}, AudioState> = ({ getState, dispatch
         const root = getState();
         const state = root.synthesis;
         const quantum = root.data?.mode === 'quantum' && root.quantum && root.patching;
+        const transition = quantum ? root.quantum!.transition : null;
         const mapped = () => quantum
-            ? formatQuantumParams(state, root.patching!, root.quantum!.program, getQuantumControlOutput(root as RootState))
+            ? formatQuantumParams(state, root.patching!, root.quantum!.program,
+                getQuantumControlOutput(root as RootState), root.quantum!.transition)
             : formatSynthParams(state.params, state.qubit);
 
         const modeChanged = previous.data?.mode !== root.data?.mode;
@@ -36,7 +38,8 @@ export const audioMiddleware: Middleware<{}, AudioState> = ({ getState, dispatch
         if (modeChanged || action.type === allNotesOff.type) {
             sound.allNotesOff();
         } else if (action.type === noteOn.type) {
-            sound.mutate(mapped());
+            if (transition) sound.updateMeasurement(mapped());
+            else sound.mutate(mapped());
             sound.noteOn(action.payload.id, action.payload.note, action.payload.velocity);
         } else if (action.type === noteOff.type) {
             sound.noteOff(action.payload);
@@ -79,8 +82,20 @@ export const audioMiddleware: Middleware<{}, AudioState> = ({ getState, dispatch
         } else if (quantum && (previous.quantum !== root.quantum || previous.patching !== root.patching)) {
             if (!modeChanged && !previous.quantum?.transition && root.quantum!.transition) {
                 sound.startMeasurement(mapped());
-            } else {
+            } else if (!transition) {
                 sound.mutate(mapped(), action.type === 'quantum/setMeasurement' ? state.measureTime : 0.03);
+            }
+        }
+        if (transition) {
+            if (transition.id !== previous.quantum?.transition?.id || before !== state ||
+                previous.patching !== root.patching) {
+                const end = formatQuantumParams(state, root.patching!, root.quantum!.program,
+                    getQuantumControlOutput(root as RootState), { ...transition, progress: 1 });
+                sound.updateMeasurement(mapped(), end, transition.seconds * (1 - transition.progress),
+                    transition.progress === 0 ? transition.delay : 0);
+            } else if (previous.quantum !== root.quantum) {
+                // Progress updates the display and handoff cache, never the scheduled audio ramp.
+                sound.updateMeasurement(mapped());
             }
         }
         return result;

@@ -244,7 +244,10 @@ async function main() {
         checks.resetVector = await vector();
         assert.equal(checks.resetVector.z, 1, 'Reset must return to |0>, not sphere center');
         assert.equal(await page.getByLabel('测量结果').innerText(), '|1⟩', 'Reset loses the sampled result');
-        assert.equal(await page.getByRole('button', { name: '持续音', exact: true }).getAttribute('aria-pressed'), 'false');
+        assert.equal(await page.getByRole('button', { name: '持续音', exact: true }).getAttribute('aria-pressed'), 'true');
+        assert.equal(await page.locator('.piano-key.held').count(), 1, 'Reset released the latched note');
+        checks.latchedAfterResetPeak = await peak();
+        assert.ok(checks.latchedAfterResetPeak > 0.001, 'Reset silenced the latched note');
         await page.getByLabel('全部停音', { exact: true }).click();
 
         await page.getByLabel('恢复电路输出', { exact: true }).click();

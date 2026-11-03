@@ -41,6 +41,12 @@ const validBits = (program: QuantumProgram, bits: unknown): bits is (0 | 1)[] =>
     Array.from(bits).every(bit => bit === 0 || bit === 1);
 const basisVectors = (bits: (0 | 1)[]): BlochVector[] =>
     bits.map(bit => ({ x: 0, y: 0, z: 1 - 2 * bit, radius: 1 }));
+const projectedProgram = (program: QuantumProgram, bits: (0 | 1)[], rotations: Rotation[]): QuantumProgram => ({
+    qubits: program.qubits.map((qubit, i) => ({
+        id: qubit.id, theta: bits[i] * Math.PI, phi: 0, lambda: 0, rotation: rotations[i],
+    })),
+    gates: [],
+});
 function clearProjection(state: QuantumState) {
     state.measurement = null;
     state.outcome = null;
@@ -206,11 +212,7 @@ export const getQuantumOutput = createSelector(
         const rotations = program.qubits.map(qubit =>
             relativeRotation(qubit.rotation || identityRotation, measuredRotations[qubit.id] || identityRotation));
         if (rotations.some(rotation => Math.hypot(...rotation.slice(0, 3)) > 0.00000001)) {
-            return runCircuit({
-                qubits: program.qubits.map((qubit, i) => ({
-                    id: qubit.id, theta: measurement[i] * Math.PI, phi: 0, lambda: 0, rotation: rotations[i],
-                })), gates: [],
-            });
+            return runCircuit(projectedProgram(program, measurement, rotations));
         }
         // q0 is the least significant bit, matching quantum-circuit's default order.
         const index = measurement.reduce<number>((value, bit, wire) => value + bit * 2 ** wire, 0);
@@ -247,9 +249,13 @@ export const getQuantumDisplayRotations = createSelector(
 export const beginQuantumMeasurement = (seconds: number, reset: boolean): AppThunk => (dispatch, getState) => {
     const state = getState();
     if (state.quantum.transition) return;
-    const bits = sampleCircuit(state.quantum.program);
+    const rotations = getQuantumDisplayRotations(state);
+    const program = state.quantum.measurement
+        ? projectedProgram(state.quantum.program, state.quantum.measurement, rotations)
+        : state.quantum.program;
+    const bits = sampleCircuit(program);
     dispatch(startMeasurement({
-        id: nanoid(), bits, from: getQuantumDisplayVectors(state), rotations: getQuantumDisplayRotations(state),
+        id: nanoid(), bits, from: getQuantumDisplayVectors(state), rotations,
         seconds, reset,
     }));
 };

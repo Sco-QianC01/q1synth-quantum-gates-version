@@ -73,7 +73,7 @@ export default function Workbench() {
         theta: vector.radius > 0.00000001 ? Math.acos(Math.max(-1, Math.min(1, vector.z / vector.radius))) : 0,
         phi: Math.atan2(vector.y, vector.x),
     };
-    const values = formatQuantumParams(synthesis, routes, program, controls);
+    const values = formatQuantumParams(synthesis, routes, program, controls, quantum.transition);
     const measuring = !!quantum.transition;
     const measurementPhase = quantum.transition?.phase === 'resetting' ? '归零' : '测量';
     const snapshot = encodeProject(name, program, routes, synthesis);
@@ -101,7 +101,7 @@ export default function Workbench() {
         onNoteOff: id => { dispatch(noteOff(id)); },
         onAllNotesOff: () => { dispatch(allNotesOff()); setDrone(false); },
     });
-    useMeasurement(() => setDrone(false));
+    useMeasurement();
     const panic = () => { measureRequest.current++; pointerNotes.current.clear(); input.releaseAll(); setDrone(false); };
     const restoreOutput = () => { measureRequest.current++; dispatch(clearMeasurement()); };
     const restore = (project: Project, persisted = false) => {
@@ -185,7 +185,7 @@ export default function Workbench() {
         {(compact ? params.filter(param => primaryParamIds.includes(param.id)) : params).map(param => {
             const route = routes.find(item => item.param === param.id && program.qubits.some(q => q.id === item.qubit));
             return <div className="route-row" key={param.id}>
-                <label>{param.type}<output>{values[param.id]}</output></label>
+                <label>{param.type}<output>{Number(values[param.id].toFixed(2))}</output></label>
                 <select aria-label={`${param.type}来源`} value={route ? `${route.qubit}:${route.component}` : ''}
                     onChange={event => {
                         if (!event.target.value) dispatch(disconnectRoute(param.id));

@@ -1,11 +1,12 @@
 import reducer, {
     setMeasurement, setQubitAngle, setQubitRotation, rotateQubit,
     startMeasurement, advanceMeasurement, finishMeasurement, cancelMeasurement,
-    clearMeasurement, getQuantumOutput, getQuantumDisplayVectors, getQuantumDisplayRotations,
+    clearMeasurement, beginQuantumMeasurement, getQuantumOutput, getQuantumDisplayVectors, getQuantumDisplayRotations,
     getQuantumControlOutput, replaceProgram,
 } from './quantumSlice';
 import type { QuantumState } from './quantumSlice';
 import { identityRotation } from './rotation';
+import type { RootState } from '../app/store';
 
 const root = (quantum: QuantumState) => ({ quantum });
 function start(reset = false) {
@@ -87,4 +88,24 @@ test('project replacement copies rotations and cancels every pending transition'
     expect(replaced.program.qubits[0].rotation).toEqual(identityRotation);
     expect(replaced.transition).toBeNull();
     expect(replaced.outcome).toBeNull();
+});
+
+test.each([false, true])('a new shot samples the current reset state and subsequent rotations: %s', rotate => {
+    let state = reducer(undefined, { type: 'init' });
+    state = reducer(state, setQubitAngle({ id: 'q0', axis: 'theta', value: Math.PI }));
+    const preparation = state.program;
+    const dispatch = jest.fn(action => { state = reducer(state, action); return action; });
+    const getState = () => ({ quantum: state } as RootState);
+    beginQuantumMeasurement(1, true)(dispatch, getState, undefined);
+    expect(state.outcome).toEqual([1]);
+    const shot = state.transition!.id;
+    state = reducer(state, finishMeasurement(shot));
+    state = reducer(state, finishMeasurement(`${shot}:reset`));
+    expect(getQuantumOutput(root(state)).marginalProbabilities).toEqual([0]);
+    if (rotate) state = reducer(state, rotateQubit({ id: 'q0', delta: [0, 1, 0, 0] }));
+    const expected = rotate ? 1 : 0;
+    expect(getQuantumOutput(root(state)).marginalProbabilities[0]).toBeCloseTo(expected, 8);
+    beginQuantumMeasurement(1, false)(dispatch, getState, undefined);
+    expect(state.outcome).toEqual([expected]);
+    if (!rotate) expect(state.program).toBe(preparation);
 });

@@ -1,5 +1,5 @@
 jest.mock('tone', () => ({
-    immediate: () => 0,
+    immediate: jest.fn(() => 0),
     ToneAudioBuffer: jest.fn().mockImplementation(() => {
         const buffer = {
             loaded: false,
@@ -35,9 +35,9 @@ test('zero delay preserves direct sound and maximum delay remains below unity fe
         const { delay } = require('./global');
         const sound = require('./sound').default;
         sound.mutate(params);
-        expect(delay.wet.rampTo).toHaveBeenLastCalledWith(0, 0.05);
+        expect(delay.wet.rampTo).toHaveBeenLastCalledWith(0, 0.05, undefined);
         sound.mutate({ ...params, delay: 1 });
-        expect(delay.feedback.rampTo).toHaveBeenLastCalledWith(0.85, 0.05);
+        expect(delay.feedback.rampTo).toHaveBeenLastCalledWith(0.85, 0.05, undefined);
     });
 });
 
@@ -157,12 +157,14 @@ function setup() {
     let sound: any;
     let getSynthByType: jest.Mock;
     let ToneAudioBuffer: jest.Mock;
+    let immediate: jest.Mock;
     jest.isolateModules(() => {
         sound = require('./sound').default;
         getSynthByType = require('./utils').getSynthByType;
         ToneAudioBuffer = require('tone').ToneAudioBuffer;
+        immediate = require('tone').immediate;
     });
-    return { sound, getSynthByType: getSynthByType!, ToneAudioBuffer: ToneAudioBuffer! };
+    return { sound, getSynthByType: getSynthByType!, ToneAudioBuffer: ToneAudioBuffer!, immediate: immediate! };
 }
 
 function deferBuffer(ToneAudioBuffer: jest.Mock) {
@@ -548,6 +550,123 @@ test('real notes take over a measurement voice while retaining eight independent
     sound.noteOn('ninth', 68, 1);
     expect(getSynthByType.mock.results[1].value.off).toHaveBeenCalledTimes(1);
     sound.allNotesOff();
+});
+
+test.each(['before', 'during'])('measurement resumes when a key played %s it is released', async timing => {
+    const { sound, getSynthByType } = setup();
+    if (timing === 'before') sound.noteOn('key', 60, 1);
+    sound.startMeasurement(performanceParams);
+    if (timing === 'during') sound.noteOn('key', 60, 1);
+    sound.mutate({ ...performanceParams, n: 45 });
+    sound.noteOff('key');
+    const previousCount = getSynthByType.mock.calls.length;
+    await Promise.resolve();
+    expect(getSynthByType).toHaveBeenCalledTimes(previousCount + 1);
+    expect(getSynthByType.mock.calls[previousCount][1].n).toBe(45);
+    const resumed = getSynthByType.mock.results[previousCount].value;
+    sound.stopMeasurement();
+    expect(resumed.off).toHaveBeenCalledTimes(1);
+});
+
+test('replacing a latched key in one event never creates a transient measurement voice', async () => {
+    const { sound, getSynthByType } = setup();
+    sound.noteOn('old', 60, 1);
+    sound.startMeasurement(performanceParams);
+    sound.noteOff('old');
+    sound.noteOn('new', 62, 1);
+    await Promise.resolve();
+    expect(getSynthByType).toHaveBeenCalledTimes(2);
+    sound.stopMeasurement();
+    expect(getSynthByType.mock.results[1].value.off).not.toHaveBeenCalled();
+    sound.allNotesOff();
+});
+
+test('measurement schedules a complete ramp and progress never replaces it', async () => {
+    const { sound, getSynthByType } = setup();
+    const end = { ...performanceParams, n: 48 };
+    sound.startMeasurement(performanceParams);
+    sound.updateMeasurement(performanceParams, end, 5);
+    const automatic = getSynthByType.mock.results[0].value;
+    expect(automatic.mutate).toHaveBeenLastCalledWith(end, 0.05, 4.95);
+    const calls = automatic.mutate.mock.calls.length;
+    const current = { ...performanceParams, n: 42 };
+    sound.updateMeasurement(current);
+    expect(automatic.mutate).toHaveBeenCalledTimes(calls);
+    sound.noteOn('temporary', 60, 0.5);
+    const key = getSynthByType.mock.results[1].value;
+    expect(key.on).toHaveBeenCalledWith({ ...current, n: 66, amp: 1, vol: 1 }, 0.05);
+    expect(key.mutate).toHaveBeenLastCalledWith({ ...end, n: 72, amp: 0.4 }, 0.05, 4.95);
+    sound.noteOff('temporary');
+    await Promise.resolve();
+    const resumed = getSynthByType.mock.results[2].value;
+    expect(resumed.mutate).toHaveBeenLastCalledWith(end, 0.05, 4.95);
+    sound.updateMeasurement(end, performanceParams, 1, 0.3);
+    expect(resumed.mutate).toHaveBeenLastCalledWith(performanceParams, 0.3, 1);
+    sound.stopMeasurement();
+});
+
+test('panic prevents both progress and the reset phase from scheduling late audio', () => {
+    const { sound, getSynthByType } = setup();
+    const end = { ...performanceParams, n: 48 };
+    sound.startMeasurement(performanceParams);
+    sound.updateMeasurement(performanceParams, end, 5);
+    const voice = getSynthByType.mock.results[0].value;
+    const calls = voice.mutate.mock.calls.length;
+    sound.allNotesOff();
+    sound.updateMeasurement(end);
+    sound.updateMeasurement(end, performanceParams, 1, 0.3);
+    expect(getSynthByType).toHaveBeenCalledTimes(1);
+    expect(voice.mutate).toHaveBeenCalledTimes(calls);
+    expect(voice.kill).toHaveBeenCalledTimes(1);
+});
+
+test('rebuilding a playing drone keeps the remaining measurement ramp', () => {
+    const { sound, getSynthByType, immediate } = setup();
+    sound.on(performanceParams);
+    sound.startMeasurement(performanceParams);
+    const end = { ...performanceParams, n: 48 };
+    sound.updateMeasurement(performanceParams, end, 5);
+    immediate.mockReturnValue(2);
+    const current = { ...performanceParams, n: 40.8 };
+    sound.updateMeasurement(current);
+    sound.setType('subtractive', current);
+    const rebuilt = getSynthByType.mock.results[1].value;
+    expect(rebuilt.on).toHaveBeenCalledWith(current, 2.05);
+    expect(rebuilt.mutate).toHaveBeenLastCalledWith(end, 2.05, 2.95);
+    sound.stopMeasurement();
+    expect(rebuilt.off).not.toHaveBeenCalled();
+    sound.allNotesOff();
+});
+
+test('granular handoff retains the absolute pitch and detune deadline', async () => {
+    const { sound, getSynthByType, immediate } = setup();
+    await sound.setBuffer('measurement-pitch.wav');
+    const start = { ...performanceParams, detune: 0 };
+    const end = { ...start, n: 48, detune: 120 };
+    sound.setType('granular', start);
+    sound.startMeasurement(start);
+    sound.updateMeasurement(start, end, 5);
+    immediate.mockReturnValue(0.25);
+    sound.updateMeasurement({ ...start, n: 42, detune: 60 });
+    sound.noteOn('temporary', 60, 1);
+    const key = getSynthByType.mock.results[1].value;
+    expect(key.mutate).toHaveBeenLastCalledWith({ n: 72, detune: 120 }, 0.3, 2);
+    immediate.mockReturnValue(1);
+    sound.noteOff('temporary');
+    await Promise.resolve();
+    const resumed = getSynthByType.mock.results[2].value;
+    expect(resumed.mutate).toHaveBeenLastCalledWith({ n: 48, detune: 120 }, 1.05, 0);
+    sound.stopMeasurement();
+});
+
+test.each(['stopMeasurement', 'allNotesOff', 'off'])('%s cancels a queued measurement resumption', async ending => {
+    const { sound, getSynthByType } = setup();
+    sound.noteOn('key', 60, 1);
+    sound.startMeasurement(performanceParams);
+    sound.noteOff('key');
+    sound[ending]();
+    await Promise.resolve();
+    expect(getSynthByType).toHaveBeenCalledTimes(1);
 });
 
 test('panic kills a measurement immediately and subsequent mutations cannot revive it', () => {

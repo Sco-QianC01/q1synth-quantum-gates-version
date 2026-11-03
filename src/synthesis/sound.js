@@ -17,15 +17,17 @@ const sound = () => {
     let sampleErrorHandler = () => {}
     const voices = new Map()
     const measurementVoice = Symbol('measurement')
+    let measurementActive = false
+    let measurementRamp = null
     const liveSynths = new Set()
     let hasPlayed = false
     const maxVoices = 8
 
-    function effects(ps, lag) {
-        reverb.wet.rampTo(ps.reverb, lag)
+    function effects(ps, lag, time) {
+        reverb.wet.rampTo(ps.reverb, lag, time)
         const amount = Math.max(0, Math.min(1, ps.delay))
-        delay.wet.rampTo(amount, lag)
-        delay.feedback.rampTo(amount * 0.85, lag)
+        delay.wet.rampTo(amount, lag, time)
+        delay.feedback.rampTo(amount * 0.85, lag, time)
     }
 
     function startSynth(ps, time) {
@@ -46,12 +48,38 @@ const sound = () => {
         return next
     }
 
-    function voiceParams(voice) {
-        return {...params, n: voice.note + (params.n - 36)}
+    function voiceParams(voice, ps = params) {
+        return {...ps, n: voice.note + (ps.n - 36)}
     }
 
-    function voiceLevel(voice) {
-        return (params.vol ?? params.amp ?? 1) * voice.velocity
+    function voiceLevel(voice, ps = params) {
+        return (ps.vol ?? ps.amp ?? 1) * voice.velocity
+    }
+
+    function rampMeasurementSynth(next, voiceTime, target) {
+        if (!measurementRamp) return
+        const time = Math.max(immediate(), voiceTime, measurementRamp.time)
+        const slow = {...target}
+        const fast = {}
+        for (const key of ['detune', ...(synthType === 'granular' ? ['n'] : [])]) {
+            if (key in slow) {
+                fast[key] = slow[key]
+                delete slow[key]
+            }
+        }
+        next.setParams({oct: target.oct})
+        next.mutate(formatMutationParams(slow), time, Math.max(0, measurementRamp.end - time))
+        if (Object.keys(fast).length) {
+            next.mutate(formatMutationParams(fast), time, Math.max(0, measurementRamp.fastEnd - time) * 10)
+        }
+    }
+
+    function rampMeasurementVoice(voice) {
+        if (!voice.synth || !measurementRamp) return
+        const target = voiceParams(voice, measurementRamp.target)
+        delete target.vol
+        target.amp = voiceLevel(voice, measurementRamp.target)
+        rampMeasurementSynth(voice.synth, voice.time, target)
     }
 
     function startVoice(voice) {
@@ -66,7 +94,8 @@ const sound = () => {
         voice.synth = startSynth({...voiceParams(voice), amp: 1, vol: 1}, time)
         if (synthType === 'granular') voice.synth.setParams({note: voiceParams(voice).n})
         voice.synth.mutate(formatMutationParams({amp: voiceLevel(voice)}), time, 0)
-        effects(params, 0.1)
+        if (measurementRamp) rampMeasurementVoice(voice)
+        else effects(params, 0.1)
     }
 
     function releaseVoices() {
@@ -81,20 +110,39 @@ const sound = () => {
         if (!voice) return false
         voice.synth && voice.synth.off(immediate())
         voices.delete(id)
+        // Let a replacement key finish arriving before restoring the measurement preview.
+        if (id !== measurementVoice && measurementActive) Promise.resolve().then(resumeMeasurement)
         return true
     }
 
     function stopMeasurement() {
+        measurementActive = false
+        measurementRamp = null
         return noteOff(measurementVoice)
     }
 
     function startMeasurement(ps) {
+        measurementActive = true
         mutate(ps)
-        if (isPlaying || voices.size) return false
+        return resumeMeasurement()
+    }
+
+    function resumeMeasurement() {
+        if (!measurementActive || isPlaying || voices.size) return false
         const voice = {note: 36, velocity: 1, synth: null}
         voices.set(measurementVoice, voice)
         startVoice(voice)
         return true
+    }
+
+    function updateMeasurement(ps, target, seconds, wait = 0) {
+        params = {...ps}
+        if (!measurementActive || !target) return
+        const time = immediate() + wait
+        measurementRamp = {target: {...target}, time, end: time + seconds, fastEnd: time + seconds / 10}
+        effects(target, seconds, time)
+        if (synth) rampMeasurementSynth(synth, synth.time ?? immediate(), target)
+        voices.forEach(rampMeasurementVoice)
     }
 
     // Velocity is normalized to 0..1; sustain is owned by the input layer.
@@ -103,7 +151,7 @@ const sound = () => {
             !Number.isInteger(note) || note < 0 || note > 127 ||
             !Number.isFinite(velocity) || velocity < 0 || velocity > 1) return false
         if (velocity === 0) return noteOff(id)
-        stopMeasurement()
+        noteOff(measurementVoice)
         noteOff(id)
         if (voices.size >= maxVoices) noteOff(voices.keys().next().value)
         const voice = {note, velocity, synth: null}
@@ -175,7 +223,7 @@ const sound = () => {
     }
 
     function on(ps) {
-        stopMeasurement()
+        noteOff(measurementVoice)
         isPlaying = true
         params = {...ps}
         if (synthType === 'granular' && (!buffer.loaded || loading)) {
@@ -184,8 +232,9 @@ const sound = () => {
             return
         }
         synth && synth.off(immediate())
-        effects(params, 0.1)
+        if (!measurementRamp) effects(params, 0.1)
         synth = startSynth(params, immediate() + 0.05)
+        if (measurementRamp) rampMeasurementSynth(synth, immediate() + 0.05, measurementRamp.target)
     }
 
     function stopDrone() {
@@ -193,15 +242,20 @@ const sound = () => {
         pendingPlayback = null
         synth && synth.off(immediate())
         synth = null
+        if (measurementActive) Promise.resolve().then(resumeMeasurement)
     }
 
     function off() {
+        measurementActive = false
+        measurementRamp = null
         stopDrone()
         releaseVoices()
         voices.clear()
     }
 
     function allNotesOff() {
+        measurementActive = false
+        measurementRamp = null
         isPlaying = false
         pendingPlayback = null
         voices.clear()
@@ -251,6 +305,7 @@ const sound = () => {
         noteOn,
         noteOff,
         startMeasurement,
+        updateMeasurement,
         stopMeasurement,
         allNotesOff,
         stopDrone,

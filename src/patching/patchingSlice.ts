@@ -1,5 +1,5 @@
 import { createSlice, PayloadAction } from '@reduxjs/toolkit';
-import type { QuantumProgram, QuantumResult } from '../quantum/model';
+import type { BlochVector, QuantumProgram, QuantumResult } from '../quantum/model';
 import type { SynthesisState } from '../synthesis/synthesisSlice';
 import { scaleParamValue } from '../synthesis/mapping';
 import { removeQubit, replaceProgram } from '../quantum/quantumSlice';
@@ -50,7 +50,31 @@ export function sourceValue(route: Route, program: QuantumProgram, result: Quant
 
 export function formatQuantumParams(
     synthesis: SynthesisState, routes: Routes, program: QuantumProgram, result: QuantumControls,
+    transition?: { from: BlochVector[]; to: BlochVector[]; progress: number } | null,
 ): Record<string, number> {
+    if (transition) {
+        const [start, end] = [transition.from, transition.to].map(blochVectors =>
+            formatQuantumParams(synthesis, routes, program, {
+                blochVectors, marginalProbabilities: blochVectors.map(vector => (1 - vector.z) / 2),
+            }));
+        const progress = Math.max(0, Math.min(1, transition.progress));
+        if (progress === 0) return start;
+        if (progress === 1) return end;
+        const values: Record<string, number> = {};
+        Object.keys(start).forEach(key => { values[key] = start[key] + (end[key] - start[key]) * progress; });
+        // Match the existing synth automation, including its shorter detune ramps.
+        const octave = (value: number) => (Math.floor(value) - 5) * 12;
+        const from = start.n + octave(start.oct);
+        const to = end.n + octave(end.oct);
+        const pitchProgress = synthesis.synth === 'granular' ? Math.min(1, progress * 10) : progress;
+        const pitch = from + (to - from) * pitchProgress;
+        values.n = pitch - octave(values.oct);
+        if ('detune' in values) values.detune = start.detune + (end.detune - start.detune) * Math.min(1, progress * 10);
+        ['hicut', 'locut', ...(synthesis.synth === 'subtractive' ? ['rate'] : [])].forEach(key => {
+            if (start[key] > 0 && end[key] > 0) values[key] = start[key] * (end[key] / start[key]) ** progress;
+        });
+        return values;
+    }
     const values: Record<string, number> = {};
     ['xParams', 'yParams', 'zParams'].forEach(group => {
         synthesis.params[group].forEach(param => {
