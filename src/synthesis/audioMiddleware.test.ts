@@ -258,6 +258,18 @@ test('a parameter edit retargets only the remaining measurement time', () => {
     expect((sound.updateMeasurement as jest.Mock).mock.calls[0]).toHaveLength(1);
 });
 
+test('master volume updates the gain without replacing an active measurement glide', () => {
+    const { gain } = require('./global');
+    const store = makeQuantumStore();
+    store.dispatch(measurement(store));
+    jest.clearAllMocks();
+    store.dispatch(setParam({ id: 'volume', valuesI: 0, value: 0.25 }));
+    expect(gain.gain.rampTo).toHaveBeenCalledWith(1, 0.1);
+    expect(sound.mutate).not.toHaveBeenCalled();
+    expect(sound.updateMeasurement).not.toHaveBeenCalled();
+    expect(sound.startMeasurement).not.toHaveBeenCalled();
+});
+
 test.each(['finish', 'cancel', 'restore', 'program', 'preset'])(
     '%s releases only the measurement voice', ending => {
         const store = makeQuantumStore();

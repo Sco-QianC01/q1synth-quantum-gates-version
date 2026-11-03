@@ -3,7 +3,10 @@ import { EventEmitter } from 'events';
 import { WebMidi } from 'webmidi';
 import midiReducer, {
   connectMidi, enableMidi, getMidiConnectionRevision, getMidiError, setActiveInput,
+  setMidiMapping, removeMidiMapping, replaceMidiMappings,
 } from './midiSlice';
+import type { MidiMapping } from './midiMappings';
+import quantumReducer, { replaceProgram, removeQubit } from '../quantum/quantumSlice';
 
 jest.mock('webmidi', () => {
   const EventEmitter = require('events').EventEmitter;
@@ -29,6 +32,58 @@ const flush = async () => {
 };
 const makeStore = () => configureStore({ reducer: { midi: midiReducer } });
 const cleanups: (() => void)[] = [];
+
+test('bindings replace both destination and channel/controller collisions without reconnecting', () => {
+  const store = makeStore();
+  store.dispatch(setActiveInput('device'));
+  const before = store.getState().midi;
+  const theta: MidiMapping = { target: 'theta', qubit: 'q:0', controller: 1, channel: 1 };
+  const phi: MidiMapping = { target: 'phi', qubit: 'q:0', controller: 2, channel: 1 };
+  store.dispatch(replaceMidiMappings([theta, phi]));
+  const changed: MidiMapping = { ...theta, controller: 2 };
+  store.dispatch(setMidiMapping(changed));
+  expect(store.getState().midi.mappings).toEqual([changed]);
+  store.dispatch(setMidiMapping({ ...phi, controller: 2, channel: 2 }));
+  expect(store.getState().midi.mappings).toHaveLength(2);
+  store.dispatch(removeMidiMapping({ target: 'theta', qubit: 'q:0' }));
+  expect(store.getState().midi.mappings).toEqual([{ ...phi, controller: 2, channel: 2 }]);
+  store.dispatch(replaceMidiMappings([]));
+  expect(store.getState().midi.mappings).toEqual([]);
+  expect(store.getState().midi.connectionRevision).toBe(before.connectionRevision);
+  expect(store.getState().midi.activeInputID).toBe(before.activeInputID);
+  expect(store.getState().midi.inputs).toBe(before.inputs);
+  expect(store.getState().midi.isEnabled).toBe(before.isEnabled);
+});
+
+test('invalid mapping actions preserve existing bindings and legacy state supports bindings', () => {
+  const mapping: MidiMapping = { target: 'volume', controller: 7, channel: 1 };
+  let state = midiReducer(undefined, setMidiMapping(mapping));
+  const before = state;
+  state = midiReducer(state, setMidiMapping({ ...mapping, controller: 64 }));
+  state = midiReducer(state, replaceMidiMappings([mapping, mapping]));
+  state = midiReducer(state, replaceMidiMappings(Array(1)));
+  state = midiReducer(state, removeMidiMapping({ target: 'volume', qubit: 'bad' } as any));
+  expect(state).toBe(before);
+  const legacy = { ...state };
+  delete legacy.mappings;
+  expect(midiReducer(legacy, setMidiMapping(mapping)).mappings).toEqual([mapping]);
+});
+
+test('valid project replacement prunes missing targets while rejected deletion of the last wire preserves mappings', () => {
+  const store = configureStore({ reducer: { midi: midiReducer, quantum: quantumReducer } });
+  const mapping: MidiMapping = { target: 'theta', qubit: 'q0', controller: 1, channel: 1 };
+  const global: MidiMapping = { target: 'measure', controller: 2, channel: 1 };
+  store.dispatch(replaceMidiMappings([mapping, global]));
+  store.dispatch(removeQubit('q0'));
+  expect(store.getState().quantum.program.qubits).toHaveLength(1);
+  expect(store.getState().midi.mappings).toEqual([mapping, global]);
+  store.dispatch(replaceProgram({ qubits: [], gates: [] }));
+  expect(store.getState().midi.mappings).toEqual([mapping, global]);
+  store.dispatch(replaceProgram({
+    qubits: [{ id: 'new:wire', theta: 0, phi: 0, lambda: 0 }], gates: [],
+  }));
+  expect(store.getState().midi.mappings).toEqual([global]);
+});
 function mount(store: ReturnType<typeof makeStore>) {
   const cleanup = connectMidi(store.dispatch);
   cleanups.push(cleanup);

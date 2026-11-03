@@ -182,6 +182,40 @@ test('rebinds device/revision precisely, preserves other listeners and uses fres
     expect(WebMidi.disable).not.toHaveBeenCalled();
 });
 
+test('forwards validated control bytes to the latest callback without rebinding the device', () => {
+    const first = jest.fn();
+    options.onControlChange = first;
+    const view = mount();
+    cc(2, 127, 21);
+    expect(first).toHaveBeenLastCalledWith({ channel: 2, controller: 21, value: 127 });
+    const next = jest.fn();
+    view.rerender(<Harness {...options} onControlChange={next} />);
+    input.emit('controlchange', { channel: 3, controller: { number: 22 }, value: 0.5 });
+    expect(next).toHaveBeenLastCalledWith({ channel: 3, controller: 22, value: 64 });
+    expect(input.addListener).toHaveBeenCalledTimes(6);
+    for (const value of [-1, 128, 0.5, NaN]) cc(1, value, 21);
+    for (const number of [-1, 128, 1.5, NaN]) cc(1, 64, number);
+    cc(0, 64, 21);
+    expect(next).toHaveBeenCalledTimes(1);
+    input.emit('disconnected');
+    cc(1, 64, 21);
+    expect(next).toHaveBeenCalledTimes(1);
+});
+
+test('control callbacks coexist with CC64 while channel panic bypasses learning', () => {
+    const control = jest.fn();
+    options.onControlChange = control;
+    mount();
+    input.emit('noteon', note());
+    cc(1, 127);
+    input.emit('noteoff', note());
+    expect(api.heldNotes).toEqual([60]);
+    expect(control).toHaveBeenCalledWith({ channel: 1, controller: 64, value: 127 });
+    cc(1, 0, 123);
+    expect(api.heldNotes).toEqual([]);
+    expect(control).toHaveBeenCalledTimes(1);
+});
+
 test('validates notes, IDs, velocities, channels and pedal values', () => {
     const view = mount();
     act(() => {

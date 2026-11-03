@@ -70,3 +70,78 @@ Craft Anything 自身允许在 MIT 或 Apache-2.0 条款下使用；其许可不
 - Craft Anything：`https://github.com/storytold/craft-anything`
 - Actias：`https://q1synth-uat.mothquantum.com/`
 - Tone.js PolySynth：`https://tonejs.github.io/examples/polySynth`
+
+## 追加对照：MIDI 学习
+
+日期：2026-11-03。继续使用已加载的 Craft Anything v0.2.0，
+对用户指定的四个页面及两个相关产品重新采集。所有采集显式设置
+`include_html: false`，使用独立、未登录的浏览器。页面截图与摘要
+用于对照公开布局和文案；产品声音、MIDI 行为另行验证。
+
+| 公开观察 | 工程处理 |
+| --- | --- |
+| 中文线上地址仍显示旧单球界面；当前工作台的五项导航尚未出现在该线上页面 | 本地交付和 Git 推送分别记录，不将推送等同于 Vercel 部署 |
+| Actias 公开界面将量子位、电路、MIDI 与演奏控制分开；其公开 MIDI 文档说明先启用学习、选择控件、移动控制器并建立映射 | 在现有工作台增加 MIDI 页，学习当前输入的通道与 CC；首条消息只捕获映射 |
+| VCV Core 的 MIDI-CC 与 MIDI-Map 文档使用明确的学习目标和控制器分配 | 每个目标保留独立的学习/取消和移除按钮，冲突时替换，保留现有延音与停音语义 |
+| Tone.js PolySynth 示例有可见演奏控件，但自动布局摘要不能完整识别自定义组件 | 继续复用已有八声部和常驻键盘，用真实数字音频检查控制是否有效 |
+| LobeHub 与 MCPMarket 指向 `plurigrid/asi` 社区技能，技能说明不提供可直接套用的统一固定 CC 表 | 不凭技能文案编造协议或宣称完成全功能 Actias 对齐；使用公开文档的可编辑学习流程 |
+
+新增实现包括 θ/φ、主音量和 Z 测量的可保存映射，通道隔离、
+单项取消与移除、来源冲突替换、测量踏板边沿和旧工程兼容。
+测量、持续音及经典视图继续使用原有音频链路。
+
+### 版本核对
+
+- 当前实际运行的 Craft Anything 为 v0.2.0；匿名读取上游发布记录，
+  最新发行版为 v0.3.0，发布时间为 2026-11-02 17:58:25 UTC，
+  即北京时间 2026-11-03 01:58:25。本轮没有更换已可用的引擎。
+- 工具源码使用 MIT 或 Apache-2.0 双许可；品牌许可单独约束标识的使用。
+  允许使用工具不代表获得目标产品素材、标识或实现代码的许可。
+- 社区技能当前文件的最近提交为
+  `afa1c324e5cfd9dd0469a4eba3c745f5d5e14426`，
+  提交时间为 2026-02-16 02:04:52 UTC，文件为 4560 字节，
+  SHA-256 为 `b370b101ea7001ab42ca95ce4b566eca8a494f6d5a880977274faf8c75dcbec1`。
+  与本地保存的原始技能来源相符。
+  市场页面的展示日期不能证明存在独立的“六月版”；
+  MCPMarket 缓存的完整技能字节未读取，不能声称两个目录缓存完全一致。
+- WSL 与 Windows 入口均已配置九项观察工具白名单，技能可跨项目按需选择。
+  全局可用不扩大当前任务授权，也不意味着其他活动客户端已自动重载。
+
+### 工具与观察边界
+
+会话读取报告 `clean_room: true`、`analysis_mode: clean-room`，
+但部分采集事件的 `environment.clean_room` 字段为 `false`。
+实际采集摘要仍标记 `visitor_view: true`、`html_bytes: 0`，
+并声明未保留 HTML、CSS 规则、脚本和网络请求。该元数据差异原因未确定；
+本轮保留差异，没有开启 Deep 模式或绕过工具拒绝。
+
+Actias 的自动状态发现仍返回零项，不能据此认定没有 MIDI 或弹层。
+正常浏览器读取可见正文确认 MIDI、LEARN、DRONE 和屏幕键盘存在；
+本轮没有完成其 MIDI 面板的逐项操作或真实声音测试。
+新功能的验收对象是本工程自身，不将参考页面可见文字当作其功能测试。
+
+### 新增证据
+
+原始记录位于忽略提交的 `.deployment/craft-anything/20261103-followup/`：
+
+| 目录 | 实际证据 ID |
+| --- | --- |
+| `published-cn/` | `ev_1d524353a65d966c2ffcace0363776b94b03c0ec7d687beca203c53d4e660613` |
+| `actias/` | `ev_0acd841f1a2424796baf669aa602947eb1f83aebf207a44d8e1649c5302adf6c` |
+| `actias-states/` | `ev_bfdb105d8ebb2a68daead6e651e45deaf76f4e307b692563e22e023ab206d03a` |
+| `lobehub/` | `ev_ef205a3dd00e477b8ddfa96b6f122c2655f8a684865442a52b204e0aef40e126` |
+| `mcpmarket/` | `ev_7aa98d5abc8a665ce69dc11a0d8030d58bbc5c8ffd954f3e7fc806c75f9d746f` |
+| `tone-polysynth/` | `ev_efbddcc54297e2d4629f230829f46b841dcabac7f9b9f6fc560bb45822a1d3dd` |
+| `vcv-core/` | `ev_4fc560d662857c11bc36d5b7127363a9238212875c2e14ad5527aed1a0274e24` |
+| `workbench-before/` | `ev_46064fbf4344943956fb6c68f7619a980e049e00d7872a6bde53cce8b28f8f4d` |
+| `workbench-after/` | `ev_27a5cae1b9680903f56337576b34810b1467cb1b75678d76d6b530b170b2df32` |
+
+补充读取的公开文档：
+
+- Actias MIDI：`https://q1-synth-docs.netlify.app/midi.md`
+- VCV Core：`https://vcvrack.com/manual/Core#MIDI-CC`
+- 社区技能来源：`https://github.com/plurigrid/asi/tree/main/skills/moth-actias`
+
+新增正式产物验收脚本为 `scripts/verify-midi-learning.cjs`，
+记录与四个宽度的画面在上述目录的 `midi-learning/` 内。
+合成输入通过 WebMidi 进入实际 Web Audio，不等同于实体控制器或听感验收。

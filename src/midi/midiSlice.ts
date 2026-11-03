@@ -1,6 +1,10 @@
 import { createSlice, Dispatch, PayloadAction } from '@reduxjs/toolkit';
 import type { RootState, AppThunk } from '../app/store';
 import { Input, PortEvent, WebMidi } from 'webmidi';
+import { isMidiMapping, mappingDestination, validateMidiMappings } from './midiMappings';
+import type { MidiMapping, MidiTarget } from './midiMappings';
+import { replaceProgram } from '../quantum/quantumSlice';
+import { validateQuantumProgram } from '../quantum/model';
 
 export interface MidiInput {
   id: string;
@@ -14,6 +18,7 @@ export interface MidiState {
   // Optional for state restored from versions without connection tracking.
   connectionRevision?: number;
   error?: 'unsupported' | 'denied' | 'connection' | null;
+  mappings?: MidiMapping[];
 }
 
 const initialState: MidiState = {
@@ -22,12 +27,29 @@ const initialState: MidiState = {
   activeInputID: '',
   connectionRevision: 0,
   error: null,
+  mappings: [],
 };
 
 export const midiSlice = createSlice({
   name: 'midi',
   initialState,
   reducers: {
+    setMidiMapping: (state, { payload }: PayloadAction<MidiMapping>) => {
+      if (!isMidiMapping(payload)) return;
+      const mappings = (state.mappings || []).filter(mapping =>
+        mappingDestination(mapping) !== mappingDestination(payload) &&
+        !(mapping.channel === payload.channel && mapping.controller === payload.controller));
+      mappings.push(payload);
+      if (validateMidiMappings(mappings)) state.mappings = mappings;
+    },
+    removeMidiMapping: (state, { payload }: PayloadAction<MidiTarget>) => {
+      if (!isMidiMapping({ ...payload, controller: 0, channel: 1 })) return;
+      state.mappings = (state.mappings || []).filter(mapping =>
+        mappingDestination(mapping) !== mappingDestination(payload));
+    },
+    replaceMidiMappings: (state, { payload }: PayloadAction<MidiMapping[]>) => {
+      if (validateMidiMappings(payload)) state.mappings = payload;
+    },
     setMidiStatus: (state, action: PayloadAction<boolean>) => {
       state.isEnabled = action.payload;
       if (action.payload) state.error = null;
@@ -60,9 +82,18 @@ export const midiSlice = createSlice({
       }
     },
   },
+  extraReducers: builder => {
+    builder.addCase(replaceProgram, (state, { payload }) => {
+      if (!validateQuantumProgram(payload)) return;
+      state.mappings = (state.mappings || []).filter(mapping => mapping.qubit === undefined ||
+        payload.qubits.some(qubit => qubit.id === mapping.qubit));
+    });
+  },
 });
 
-export const { setMidiStatus, setMidiInputs, setActiveInput } = midiSlice.actions;
+export const {
+  setMidiStatus, setMidiInputs, setActiveInput, setMidiMapping, removeMidiMapping, replaceMidiMappings,
+} = midiSlice.actions;
 
 export const getMidiStatus = (state: RootState) => state.midi.isEnabled;
 export const getMidiInputs = (state: RootState) => state.midi.inputs;

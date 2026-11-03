@@ -27,6 +27,9 @@ provide concise labels, values, errors and state indicators.
 - Hold mode waits for a keyboard note and retains the last played note after
   release. Its button must not start a separate unpitched or default voice.
 - MIDI permission errors have a retry command; do not label denial as no devices.
+- Keep MIDI mappings in a compact table beside the existing performance area.
+  Each target has a learn/cancel control and a separate remove command.
+  Show channel, controller and incoming value; keep CC64 for sustain.
 - Six-qubit output comes from one state vector. Bloch vector length remains
   visible for mixed local states.
 - Source selectors route reduced-state coordinates and probabilities to two

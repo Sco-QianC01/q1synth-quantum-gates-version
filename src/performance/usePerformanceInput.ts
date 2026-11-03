@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { ControlChangeMessageEvent, NoteMessageEvent, WebMidi } from 'webmidi';
 
+export interface MidiControlMessage { channel: number; controller: number; value: number }
 export interface PerformanceInputOptions {
     inputId: string;
     connectionRevision: number;
@@ -8,6 +9,7 @@ export interface PerformanceInputOptions {
     onNoteOn: (id: string, note: number, velocity: number) => void;
     onNoteOff: (id: string) => void;
     onAllNotesOff: () => void;
+    onControlChange?: (message: MidiControlMessage) => void;
     enabled?: boolean;
     latch?: boolean;
 }
@@ -158,12 +160,20 @@ export function usePerformanceInput(options: PerformanceInputOptions) {
             const channel = event.message?.channel ?? event.channel;
             if (!listening || !validChannel(channel)) return;
             const controller = event.controller?.number;
+            if (!Number.isInteger(controller) || controller < 0 || controller > 127) return;
             if (controller === 120 || controller === 123) {
                 releaseAll();
-            } else if (controller === 64) {
-                const value = event.rawValue === undefined ? event.value : event.rawValue / 127;
-                if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 1) return;
-                if (value >= 64 / 127) pedals.current.add(channel);
+                return;
+            }
+            const normalized = event.value;
+            const value = event.rawValue === undefined
+                ? typeof normalized === 'number' && Number.isFinite(normalized) && normalized >= 0 && normalized <= 1
+                    ? Math.round(normalized * 127) : NaN
+                : event.rawValue;
+            if (!Number.isInteger(value) || value < 0 || value > 127) return;
+            current.current.onControlChange?.({ channel, controller, value });
+            if (controller === 64) {
+                if (value >= 64) pedals.current.add(channel);
                 else {
                     pedals.current.delete(channel);
                     sustained.current.forEach((heldChannel, id) => {

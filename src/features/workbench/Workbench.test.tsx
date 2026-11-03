@@ -4,9 +4,9 @@ import { configureStore } from '@reduxjs/toolkit';
 import { Provider } from 'react-redux';
 import Workbench from './Workbench';
 import data from '../../data/dataSlice';
-import midi from '../../midi/midiSlice';
+import midi, { setMidiMapping } from '../../midi/midiSlice';
 import qasm from '../../qasm/qasmSlice';
-import quantum from '../../quantum/quantumSlice';
+import quantum, { addQubit } from '../../quantum/quantumSlice';
 import synthesis, { setResetAfterMeasure } from '../../synthesis/synthesisSlice';
 import patching from '../../patching/patchingSlice';
 import project from '../../project/projectSlice';
@@ -62,4 +62,26 @@ test.each([false, true])('measurement preserves the latch and its released key, 
     expect(store.getState().quantum.transition).toBeNull();
     expect(latch).toHaveAttribute('aria-pressed', 'true');
     expect(view.container.querySelectorAll('.piano-key.held')).toHaveLength(1);
+});
+
+test('deleting a mapped qubit keeps the workbench render and project snapshot valid', () => {
+    const store = configureStore({ reducer: { data, midi, qasm, quantum, synthesis, patching, project } });
+    store.dispatch(addQubit());
+    store.dispatch(setMidiMapping({ target: 'theta', qubit: 'q0', channel: 1, controller: 21 }));
+    const view = render(<Provider store={store}><Workbench /></Provider>);
+    fireEvent.click(view.getByLabelText('删除量子位'));
+    expect(store.getState().quantum.program.qubits).toHaveLength(1);
+    expect(store.getState().midi.mappings).toEqual([]);
+    expect(view.container.querySelector('.workbench')).not.toBeNull();
+});
+
+test('a pending measurement cannot start after input ownership is released', async () => {
+    const store = configureStore({ reducer: { data, midi, qasm, quantum, synthesis, patching, project } });
+    let resume: () => void = () => {};
+    require('tone').start.mockImplementationOnce(() => new Promise<void>(resolve => { resume = resolve; }));
+    const view = render(<Provider store={store}><Workbench /></Provider>);
+    fireEvent.click(view.container.querySelector<HTMLButtonElement>('.measure-button')!);
+    fireEvent.blur(window);
+    await act(async () => { resume(); await Promise.resolve(); });
+    expect(store.getState().quantum.transition).toBeNull();
 });

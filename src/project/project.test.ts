@@ -1,6 +1,7 @@
 import reducer, { setSynth, setParam, toggleSelectedParam, moveSelectedParams } from '../synthesis/synthesisSlice';
 import { decodeProject, encodeProject } from './project';
 import { QuantumProgram } from '../quantum/model';
+import type { MidiMapping } from '../midi/midiMappings';
 
 const program: QuantumProgram = {
     qubits: [{ id: 'q0', theta: 0, phi: 0, lambda: 0 }],
@@ -15,6 +16,59 @@ test('projects round trip without carrying runtime or old preset slots', () => {
     expect(result.synthesis.params).toEqual(state.params);
     expect(result.synthesis).not.toHaveProperty('disabled');
     expect(result).not.toHaveProperty('measurement');
+});
+test('MIDI mappings round trip across projects while legacy projects default to no mappings', () => {
+    const mappings: MidiMapping[] = [
+        { target: 'theta', qubit: 'q0', controller: 0, channel: 1 },
+        { target: 'phi', qubit: 'q0', controller: 119, channel: 16 },
+        { target: 'volume', controller: 7, channel: 1 },
+        { target: 'measure', controller: 7, channel: 2 },
+    ];
+    const text = encodeProject('mapped', program, [], state, mappings);
+    expect(decodeProject(text).midiMappings).toEqual(mappings);
+    const other = { qubits: [{ ...program.qubits[0], id: 'other:wire' }], gates: [] };
+    expect(decodeProject(encodeProject('other', other, [], state, [
+        { ...mappings[0], target: 'theta', qubit: 'other:wire' },
+    ])).midiMappings[0].qubit).toBe('other:wire');
+    expect(decodeProject(text).midiMappings).toEqual(mappings);
+    expect(decodeProject(encoded()).midiMappings).toEqual([]);
+    const legacy = JSON.parse(encoded());
+    delete legacy.midiMappings;
+    expect(decodeProject(JSON.stringify(legacy)).midiMappings).toEqual([]);
+    expect(decodeProject(text).version).toBe(1);
+});
+test('normalizes MIDI snapshots to persisted fields without device or runtime metadata', () => {
+    const mapping = { target: 'volume', channel: 1, controller: 7,
+        deviceID: 'private-device', connectionRevision: 10, learning: true };
+    const expected = [{ target: 'volume', channel: 1, controller: 7 }];
+    const raw = JSON.parse(encoded());
+    raw.midiMappings = [mapping];
+    expect(decodeProject(JSON.stringify(raw)).midiMappings).toEqual(expected);
+    const output = JSON.parse(encodeProject('normalized', program, [], state, [mapping as MidiMapping]));
+    expect(output.midiMappings).toEqual(expected);
+    expect(JSON.stringify(output)).not.toContain('private-device');
+});
+test.each([
+    null,
+    [{ target: 'theta', qubit: 'missing', controller: 1, channel: 1 }],
+    [{ target: 'unknown', controller: 1, channel: 1 }],
+    [{ target: 'volume', controller: 64, channel: 1 }],
+    [{ target: 'volume', controller: 120, channel: 1 }],
+    [{ target: 'volume', controller: -1, channel: 1 }],
+    [{ target: 'volume', controller: 1.5, channel: 1 }],
+    [{ target: 'volume', controller: 7, channel: 0 }],
+    [{ target: 'volume', controller: 7, channel: 17 }],
+    [{ target: 'volume', controller: 7, channel: 1.5 }],
+    [{ target: 'volume', qubit: 'q0', controller: 7, channel: 1 }],
+    [{ target: 'volume', controller: 7, channel: 1 }, { target: 'measure', controller: 7, channel: 1 }],
+    [{ target: 'theta', qubit: 'q0', controller: 1, channel: 1 },
+        { target: 'theta', qubit: 'q0', controller: 2, channel: 1 }],
+].map(mappings => ({ mappings })))('rejects malformed project MIDI mappings %# with a specific error', ({ mappings }) => {
+    const raw = JSON.parse(encoded());
+    raw.midiMappings = mappings;
+    expect(() => decodeProject(JSON.stringify(raw))).toThrow('MIDI映射无效');
+    expect(() => encodeProject('invalid', program, [], state, mappings as MidiMapping[]))
+        .toThrow('MIDI映射无效');
 });
 test('import keeps trusted parameter ranges and rejects unsafe values', () => {
     const result = JSON.parse(encoded());

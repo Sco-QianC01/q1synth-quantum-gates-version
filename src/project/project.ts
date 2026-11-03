@@ -2,6 +2,8 @@ import reducer, { SynthesisState, setSynth } from '../synthesis/synthesisSlice';
 import { components, Routes } from '../patching/patchingSlice';
 import { QuantumProgram } from '../quantum/model';
 import { runCircuit } from '../quantum/engine';
+import { validateMidiMappings } from '../midi/midiMappings';
+import type { MidiMapping } from '../midi/midiMappings';
 
 export const storageKey = 'q1synth.project.v1';
 export interface Project {
@@ -9,14 +11,22 @@ export interface Project {
     name: string;
     program: QuantumProgram;
     routes: Routes;
+    midiMappings: MidiMapping[];
     synthesis: Pick<SynthesisState, 'synth' | 'params' | 'sample' | 'measureTime' | 'resetAfterMeasure'> & { sampleSource?: string };
 }
-export function encodeProject(name: string, program: QuantumProgram, routes: Routes, synthesis: SynthesisState): string {
+const normalizeMidiMappings = (mappings: MidiMapping[]): MidiMapping[] =>
+    mappings.map(({ target, qubit, controller, channel }) => target === 'theta' || target === 'phi'
+        ? { target, qubit: qubit!, controller, channel } : { target, controller, channel });
+
+export function encodeProject(name: string, program: QuantumProgram, routes: Routes, synthesis: SynthesisState,
+    midiMappings: MidiMapping[] = []): string {
+    if (!validateMidiMappings(midiMappings, program)) throw new Error('MIDI映射无效');
     const { synth, params, sample, measureTime, resetAfterMeasure } = synthesis;
     const source = synthesis.samples[sample];
     const sampleSource = typeof window !== 'undefined' && source?.startsWith(`${window.location.origin}/samples/`)
         ? new URL(source).pathname : source;
-    return JSON.stringify({ version: 1, name, program, routes, synthesis: { synth, params, sample, measureTime, resetAfterMeasure, sampleSource } });
+    return JSON.stringify({ version: 1, name, program, routes, midiMappings: normalizeMidiMappings(midiMappings),
+        synthesis: { synth, params, sample, measureTime, resetAfterMeasure, sampleSource } });
 }
 export function decodeProject(text: string): Project {
     if (text.length > 1024 * 1024) throw new Error('工程文件超过 1 MB');
@@ -27,6 +37,8 @@ export function decodeProject(text: string): Project {
         throw new Error('工程格式不受支持');
     }
     try { runCircuit(data.program); } catch { throw new Error('量子电路数据无效'); }
+    const midiMappings = data.midiMappings === undefined ? [] : data.midiMappings;
+    if (!validateMidiMappings(midiMappings, data.program)) throw new Error('MIDI映射无效');
     const baseline = reducer(undefined, setSynth(data.synthesis.synth));
     const params = baseline.params;
     const incoming = data.synthesis.params;
@@ -71,5 +83,6 @@ export function decodeProject(text: string): Project {
         if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('采样地址无效');
     } else if (sample >= baseline.samples.length) throw new Error('采样地址缺失');
     return { version: 1, name: data.name, program: data.program, routes: data.routes,
+        midiMappings: normalizeMidiMappings(midiMappings),
         synthesis: { synth: data.synthesis.synth, params: normalizedParams, sample, measureTime, resetAfterMeasure, ...(sampleSource ? { sampleSource } : {}) } };
 }

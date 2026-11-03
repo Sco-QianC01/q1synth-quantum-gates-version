@@ -23,6 +23,7 @@ export const audioMiddleware: Middleware<{}, AudioState> = ({ getState, dispatch
         const result = next(action);
         const root = getState();
         const state = root.synthesis;
+        const masterVolume = action.type === setParam.type && action.payload.id === 'volume';
         const quantum = root.data?.mode === 'quantum' && root.quantum && root.patching;
         const transition = quantum ? root.quantum!.transition : null;
         const mapped = () => quantum
@@ -74,11 +75,11 @@ export const audioMiddleware: Middleware<{}, AudioState> = ({ getState, dispatch
                 setParam.type, setQubit.type, setQubitAxis.type, setRandomisedParams.type,
             ].includes(action.type)
         ) {
-            if (action.type === setParam.type && action.payload.id === 'volume') {
+            if (masterVolume) {
                 const volume = state.params.globalParams.find(param => param.id === 'volume');
                 if (volume) gain.gain.rampTo(mapToRange(volume.values[0], 0, 1, 0, 4), 0.1);
             }
-            sound.mutate(mapped());
+            else sound.mutate(mapped());
         } else if (quantum && (previous.quantum !== root.quantum || previous.patching !== root.patching)) {
             if (!modeChanged && !previous.quantum?.transition && root.quantum!.transition) {
                 sound.startMeasurement(mapped());
@@ -87,7 +88,7 @@ export const audioMiddleware: Middleware<{}, AudioState> = ({ getState, dispatch
             }
         }
         if (transition) {
-            if (transition.id !== previous.quantum?.transition?.id || before !== state ||
+            if (transition.id !== previous.quantum?.transition?.id || (before !== state && !masterVolume) ||
                 previous.patching !== root.patching) {
                 const end = formatQuantumParams(state, root.patching!, root.quantum!.program,
                     getQuantumControlOutput(root as RootState), { ...transition, progress: 1 });

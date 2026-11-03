@@ -4,7 +4,8 @@ import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faAtom, faCodeBranch, faSliders, faWaveSquare, faSave, faFolderOpen, faDownload, faPlus, faTrash, faArrowUp, faArrowDown, faStop, faInfinity, faRotateLeft, faDice, faMinus, faPlug } from '@fortawesome/free-solid-svg-icons';
 import { useAppDispatch, useAppSelector } from '../../app/hooks';
 import { setMode } from '../../data/dataSlice';
-import { setActiveInput, enableMidi } from '../../midi/midiSlice';
+import { setActiveInput, enableMidi, replaceMidiMappings } from '../../midi/midiSlice';
+import { useMidiLearning } from '../../midi/useMidiLearning';
 import { addQubit, removeQubit, setQubitAngle, rotateQubit, setQubitRotation, addGate, removeGate, moveGate, getQuantumOutput, getQuantumDisplayVectors, getQuantumDisplayRotations, getQuantumControlOutput, beginQuantumMeasurement, clearMeasurement, replaceProgram } from '../../quantum/quantumSlice';
 import { quantumGateNames, QuantumGate, Rotation } from '../../quantum/model';
 import { identityRotation, rotationBetween } from '../../quantum/rotation';
@@ -18,6 +19,7 @@ import { usePerformanceInput } from '../../performance/usePerformanceInput';
 import { decodeProject, encodeProject, Project, storageKey } from '../../project/project';
 import { setProjectName, setSavedProject, markStorageRead } from '../../project/projectSlice';
 import BlochView from './BlochView';
+import MidiMappingPanel from './MidiMappingPanel';
 import './Workbench.css';
 
 const tabs = [
@@ -25,6 +27,7 @@ const tabs = [
     { id: 'circuit', label: '电路', icon: faCodeBranch },
     { id: 'patch', label: '连线', icon: faSliders },
     { id: 'sound', label: '声音', icon: faWaveSquare },
+    { id: 'midi', label: 'MIDI', icon: faPlug },
 ] as const;
 const synthLabels: Record<SynthType, string> = { fm: 'FM', granular: '颗粒', subtractive: '减法' };
 const keyLabels = ['Z', 'S', 'X', 'D', 'C', 'V', 'G', 'B', 'H', 'N', 'J', 'M', 'Q', '2', 'W', '3', 'E', 'R', '5', 'T', '6', 'Y', '7', 'U', ''];
@@ -76,7 +79,9 @@ export default function Workbench() {
     const values = formatQuantumParams(synthesis, routes, program, controls, quantum.transition);
     const measuring = !!quantum.transition;
     const measurementPhase = quantum.transition?.phase === 'resetting' ? '归零' : '测量';
-    const snapshot = encodeProject(name, program, routes, synthesis);
+    const midiMappings = (midi.mappings || []).filter(mapping =>
+        !mapping.qubit || program.qubits.some(qubit => qubit.id === mapping.qubit));
+    const snapshot = encodeProject(name, program, routes, synthesis, midiMappings);
     useEffect(() => {
         if (status === '工程已保存' && snapshot !== saved) setStatus('');
     }, [status, snapshot, saved]);
@@ -95,11 +100,16 @@ export default function Workbench() {
             return false;
         }
     };
+    const midiLearning = useMidiLearning({
+        onMeasure: () => { void measure(); },
+        onAudioStart: () => { void arm(); },
+    });
     const input = usePerformanceInput({
         inputId: midi.activeInputID, connectionRevision: midi.connectionRevision || 0, baseNote, latch: drone,
         onNoteOn: (id, note, velocity) => { arm(); dispatch(noteOn({ id, note, velocity })); },
         onNoteOff: id => { dispatch(noteOff(id)); },
-        onAllNotesOff: () => { dispatch(allNotesOff()); setDrone(false); },
+        onAllNotesOff: () => { measureRequest.current++; dispatch(allNotesOff()); setDrone(false); midiLearning.cancel(); },
+        onControlChange: midiLearning.onControlChange,
     });
     useMeasurement();
     const panic = () => { measureRequest.current++; pointerNotes.current.clear(); input.releaseAll(); setDrone(false); };
@@ -117,11 +127,12 @@ export default function Workbench() {
         dispatch(setParam({ id: 'volume', valuesI: 0, value: project.synthesis.params.globalParams[0].values[0] }));
         dispatch(replaceProgram(project.program));
         dispatch(replaceRoutes(project.routes));
+        dispatch(replaceMidiMappings(project.midiMappings));
         setSelected(project.program.qubits[0].id);
         dispatch(setProjectName(project.name));
         if (persisted) dispatch((dispatch, getState) => {
             const state = getState();
-            dispatch(setSavedProject(encodeProject(project.name, state.quantum.program, state.patching, state.synthesis)));
+            dispatch(setSavedProject(encodeProject(project.name, state.quantum.program, state.patching, state.synthesis, state.midi.mappings)));
         });
         setStatus(persisted ? '工程已载入' : '工程已载入，尚未保存');
     };
@@ -223,7 +234,7 @@ export default function Workbench() {
         </header>
         <div className="wb-body">
             <nav className="wb-nav" aria-label="工作台">
-                {tabs.map(item => <button key={item.id} aria-pressed={tab === item.id} onClick={() => setTab(item.id)}>
+                {tabs.map(item => <button key={item.id} aria-pressed={tab === item.id} onClick={() => { midiLearning.cancel(); setTab(item.id); }}>
                     <FontAwesomeIcon icon={item.icon} /><span>{item.label}</span>
                 </button>)}
             </nav>
@@ -322,6 +333,7 @@ export default function Workbench() {
                         <div className="sound-envelopes">{envelope('envParams', '振幅包络')}{synthesis.synth === 'fm' && envelope('modEnvParams', '调制包络')}</div>
                         {patchRows(false)}
                     </section>}
+                    {tab === 'midi' && <MidiMappingPanel learning={midiLearning} />}
                 </div>
                 <section className="performance" aria-label="演奏控制">
                     <div className="performance-toolbar">

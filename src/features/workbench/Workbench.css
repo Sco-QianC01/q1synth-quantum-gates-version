@@ -105,6 +105,17 @@
 .sound-envelopes { display: flex; gap: 32px; margin-bottom: 20px; }.envelope { padding: 16px 0; border: 0; min-width: 0; flex: 1; display: flex; gap: 16px; }
 .envelope legend { color: var(--muted); }.envelope label { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 12px; }.envelope output { font-size: 11px; color: var(--muted); }
 .sample-select { display: flex; align-items: center; gap: 20px; margin-bottom: 24px; }.sample-select select { width: 320px; }
+.midi-view { max-width: 960px; margin: 0 auto; }
+.midi-view > header > span { max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+.midi-monitor { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 34px; color: var(--teal); border-bottom: 1px solid var(--line); }
+.midi-monitor output { font-family: monospace; font-size: 12px; }
+.midi-monitor span { font-size: 11px; color: var(--coral); }
+.midi-mapping-row { display: grid; grid-template-columns: minmax(100px,1fr) 120px 100px 80px 68px; align-items: center; gap: 16px; min-height: 46px; border-bottom: 1px solid #6b6b6b; }
+.midi-mapping-row code, .midi-mapping-row output { color: var(--muted); font-size: 12px; }
+.midi-mapping-heading { min-height: 34px; color: var(--muted); font-size: 11px; }
+.midi-mapping-actions { display: flex; }
+.midi-mapping-actions button { width: 34px; height: 34px; padding: 6px; flex-shrink: 0; }
+.midi-mapping-actions button[aria-pressed="true"] { background: var(--teal); border-color: var(--teal); }
 .performance { flex-shrink: 0; border-top: 1px solid #858585; background: #414141; padding: 12px 24px; }
 .performance-toolbar { display: flex; align-items: center; gap: 14px; margin-bottom: 12px; }
 .performance-toolbar, .performance-bottom { max-width: 1160px; width: 100%; margin-left: auto; margin-right: auto; }
@@ -184,12 +195,13 @@
     .measure-actions { grid-column: 2/4; grid-row: 2; }
     .measure-controls progress { grid-column: 1/-1; grid-row: 3; }
     .sound-envelopes { flex-direction: column; gap: 8px; }
+    .midi-mapping-row { grid-template-columns: minmax(52px,1fr) 52px 46px 34px 68px; gap: 8px; }
     .state-readout { margin-top: 12px; }
 }
 @media (max-width: 480px) {
     .wb-body { display: flex; flex-direction: column; }
     .wb-nav { flex-shrink: 0; width: 100%; display: flex; padding: 0; border: 0; border-bottom: 1px solid var(--line); }
-    .wb-nav button { min-height: 46px; flex-direction: row; gap: 6px; }
+    .wb-nav button { min-height: 46px; flex: 1; min-width: 0; width: auto; padding: 6px 4px; flex-direction: row; gap: 4px; font-size: 11px; }
     .wb-nav button svg { height: 14px; }
     .wb-nav button[aria-pressed="true"] { border-left: 0; border-bottom: 2px solid var(--coral); }
     .wb-header h1 { font-size: 16px; }
