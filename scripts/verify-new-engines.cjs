@@ -405,6 +405,101 @@ async function main() {
         assert.equal(await field('大小来源').inputValue(), 'q0:gestureUp');
         assert.equal(await field('速率来源').inputValue(), 'q0:gestureDown');
 
+        await openPreset('冷雾颗粒');
+        await wave.waitFor();
+        await button('演奏模式').click();
+        const livePatch = page.getByRole('region', { name: '演奏接线' });
+        await livePatch.waitFor();
+        assert.equal(await page.getByRole('navigation', { name: '工作台' }).isVisible(), false);
+        await button('持续音').click();
+        await pianoOn();
+        await pianoOff();
+        await page.evaluate(() => { window.__grains = []; });
+        const heldSound = async () => {
+            await page.waitForTimeout(150);
+            const peak = await readPeak();
+            const pitch = await page.evaluate(() => window.__grains.at(-1)?.pitch);
+            assert.ok(peak > 0.005 && Number.isFinite(pitch), 'Live patching interrupted the held voice');
+            assert.equal(await page.locator('.piano-key.held').count(), 1);
+            return { peak, pitch };
+        };
+        const live = { initial: await heldSound() };
+        await dragSphere(0, 0.2, 0);
+        live.dragged = await heldSound();
+        assert.ok(live.dragged.pitch > live.initial.pitch * 1.12, 'Dragging q0 did not bend the held pitch');
+
+        await dragSphere(1, 0.22, 0);
+        await button('快速选择量子比特 q1').click();
+        const port = livePatch.getByRole('button', { name: '从 q1 拖动 连接', exact: true });
+        const target = livePatch.getByRole('button', { name: '接入滑音（半音）', exact: true });
+        await target.scrollIntoViewIfNeeded();
+        const from = await port.boundingBox();
+        const to = await target.boundingBox();
+        await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 12 });
+        await page.mouse.up();
+        const source = livePatch.getByLabel('滑音（半音）来源', { exact: true });
+        assert.equal(await source.inputValue(), 'q1:gesture');
+        live.repatched = await heldSound();
+        assert.ok(live.repatched.pitch < live.dragged.pitch * 0.85, 'Repatching did not reach the active voice');
+
+        const adjustRange = async (name, position) => {
+            const slider = livePatch.getByLabel(name, { exact: true });
+            const before = await slider.inputValue();
+            await slider.scrollIntoViewIfNeeded();
+            const box = await slider.boundingBox();
+            const y = box.y + box.height / 2;
+            const x = value => box.x + 5 + (box.width - 10) * value;
+            await page.mouse.move(x(Number(before)), y);
+            await page.mouse.down();
+            for (let step = 1; step <= 6; step++) {
+                const point = Number(before) + (position - Number(before)) * step / 6;
+                await page.mouse.move(x(point), y);
+                await page.waitForTimeout(45);
+            }
+            await page.mouse.up();
+            const after = await slider.inputValue();
+            assert.notEqual(after, before, name + ' did not change');
+            return Number(after);
+        };
+        const a = await adjustRange('滑音（半音）范围 A', 0.62);
+        live.rangeA = await heldSound();
+        assert.ok(live.rangeA.pitch > live.repatched.pitch * 1.12);
+        const b = await adjustRange('滑音（半音）范围 B', 0.39);
+        live.rangeB = await heldSound();
+        assert.ok(live.rangeB.pitch < live.rangeA.pitch * 0.96);
+        assert.equal(await source.inputValue(), 'q1:gesture');
+        await livePatch.getByRole('button', { name: '反转滑音（半音）范围' }).click();
+        assert.equal(Number(await livePatch.getByLabel('滑音（半音）范围 A').inputValue()), b);
+        assert.equal(Number(await livePatch.getByLabel('滑音（半音）范围 B').inputValue()), a);
+
+        await button('快速选择量子比特 q2').click();
+        await livePatch.getByRole('button', { name: '从 q2 拖动 连接', exact: true }).click();
+        await target.click();
+        assert.equal(await source.inputValue(), 'q2:gesture');
+        live.tapped = await heldSound();
+        await livePatch.getByRole('button', { name: '全部参数', exact: true }).click();
+        assert.ok(await livePatch.getByLabel('高切来源', { exact: true }).count());
+        live.maxGrainGap = await page.evaluate(() => {
+            const grains = window.__grains;
+            window.__grains = null;
+            return Math.max(...grains.slice(1).map((grain, i) => grain.time - grains[i].time));
+        });
+        assert.ok(live.maxGrainGap > 0 && live.maxGrainGap < 0.16, 'Live edits interrupted grain scheduling');
+        checks.performancePatch = live;
+        await livePatch.getByRole('button', { name: '全部参数', exact: true }).click();
+        await page.locator('.performance-side').evaluate(panel => { panel.scrollTop = 0; });
+        await page.screenshot({ path: path.join(directory, 'performance-patch.png') });
+        await button('退出演奏').click();
+        assert.equal(await page.locator('.piano-key.held').count(), 1);
+        await button('全部停音').click();
+        await writeSlot('6', '演奏接线验收');
+        await readSlot('6');
+        assert.equal(await field('滑音（半音）来源').inputValue(), 'q2:gesture');
+        assert.equal(Number(await field('滑音（半音）范围 A').inputValue()), b);
+        assert.equal(Number(await field('滑音（半音）范围 B').inputValue()), a);
+
         await openPreset('弦雾漂移');
         await wave.waitFor();
         await setRange('循环起点', '0.32');

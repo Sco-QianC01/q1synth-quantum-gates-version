@@ -93,10 +93,12 @@ export default function Workbench() {
     const [angle, setAngle] = useState('90');
     const [editingGateId, setEditingGateId] = useState<string | null>(null);
     const [onlyActiveRoutes, setOnlyActiveRoutes] = useState(false);
+    const [allPerformanceParams, setAllPerformanceParams] = useState(false);
     const [patchSource, setPatchSource] = useState<PatchSource | null>(null);
     const gateTools = useRef<HTMLDivElement>(null);
     const circuitScroll = useRef<HTMLDivElement>(null);
     const workbenchContent = useRef<HTMLDivElement>(null);
+    const performanceSide = useRef<HTMLDivElement>(null);
     const [presetsOpen, setPresetsOpen] = useState(false);
     const [presetSlot, setPresetSlot] = useState(1);
     const [slotEntries, setSlotEntries] = useState<(string | null)[]>([]);
@@ -207,8 +209,9 @@ export default function Workbench() {
             angle: isRotationGate(item.gate) ? angleValue * (Math.PI / 180) : undefined }));
     }, (item, x, y) => {
         const across = item.kind !== 'patch' && scrollAtEdge(circuitScroll.current, x, y, true);
-        const down = scrollAtEdge(workbenchContent.current, x, y);
-        return across || down;
+        const panel = item.kind === 'patch' && scrollAtEdge(performanceSide.current, x, y);
+        const down = !panel && scrollAtEdge(workbenchContent.current, x, y);
+        return across || panel || down;
     });
     const selectedSource = patchSource && program.qubits.some(q => q.id === patchSource.qubit) ? patchSource : null;
     const preview = drag.preview;
@@ -342,10 +345,24 @@ export default function Workbench() {
         type="range" min="0" max="1" step="0.001" value={param.values[endpoint]}
         aria-label={`${param.type}${suffix}`} onChange={event => dispatch(setParam({ id: param.id, valuesI: endpoint, value: Number(event.target.value) }))} />;
     const params = [...synthesis.params.xParams, ...synthesis.params.yParams, ...synthesis.params.zParams];
-    const primaryParamIds = ['n', ...synthesisParams[synthesis.synth].slice(0, 2).map(param => param.id),
-        'pan', 'reverb', ...routes.filter(route => route.component.startsWith('gesture')).map(route => route.param)];
+    const primaryParamIds = new Set(['n', ...synthesisParams[synthesis.synth].slice(0, 2).map(param => param.id),
+        'amp', 'pan', 'reverb', ...routes.map(route => route.param)]);
+    const connecting = !!selectedSource || preview?.item.kind === 'patch';
+    const patchPorts = (qubit: string, wire: number) => <div className="patch-ports" role="group" aria-label={`q${wire} 输出`}>
+        {components.map(component => {
+            const armed = selectedSource?.qubit === qubit && selectedSource.component === component;
+            const linked = routes.some(route => route.qubit === qubit && route.component === component);
+            return <button type="button" key={component} className="patch-port"
+                data-component={component} data-connected={linked} aria-pressed={armed}
+                aria-label={`从 q${wire} ${labelComponent(component)} 连接`}
+                title={component === 'gesture' ? '旋转角度，0° 到 180°' : undefined}
+                onPointerDown={event => drag.start(event, { kind: 'patch', source: { qubit, component } })}
+                onClick={() => setPatchSource(armed ? null : { qubit, component })}>
+                {labelComponent(component)}</button>;
+        })}
+    </div>;
     const patchRows = (compact: boolean, selectedOnly = false, jacks = false, group?: Param[]) => {
-        const visible = params.filter(param => (!compact || primaryParamIds.includes(param.id)) &&
+        const visible = params.filter(param => (!compact || allPerformanceParams || primaryParamIds.has(param.id)) &&
             (!group || group.some(item => item.id === param.id)) &&
             (!selectedOnly || routes.some(route => route.param === param.id && route.qubit === active.id)));
         return <div className={`route-table ${compact ? 'compact' : ''}`}>
@@ -378,7 +395,7 @@ export default function Workbench() {
                 </div>}</div>
                 <div className="endpoint"><span>A</span>{paramSlider(param, 0, '范围 A')}<output>{scaleParamValue(param, param.values[0])}</output></div>
                 <div className="endpoint"><span>B</span>{paramSlider(param, 1, '范围 B')}<output>{scaleParamValue(param, param.values[1])}</output>
-                    {!compact && route && <button type="button" className="reverse-range" aria-label={`反转${param.type}范围`} title="交换 A / B"
+                    {(!compact || jacks) && route && <button type="button" className="reverse-range" aria-label={`反转${param.type}范围`} title="交换 A / B"
                         disabled={param.values[0] === param.values[1]} onClick={() => dispatch(reverseParamRange(param.id))}>⇄</button>}
                 </div>
             </div>;
@@ -491,31 +508,45 @@ export default function Workbench() {
                         <button title="添加量子比特" aria-label="添加量子比特" disabled={program.qubits.length >= 6} onClick={() => dispatch(addQubit())}><FontAwesomeIcon icon={faPlus} /></button>
                     </div>
                     {tab === 'qubits' && <div className="qubits-view">
-                        <section className="preparation">
-                            <header><h2>量子比特 · q{index}</h2><button title="删除量子比特" aria-label="删除量子比特" disabled={program.qubits.length === 1} onClick={() => {
-                                if (program.gates.some(g => g.target === active.id || g.control === active.id) && !window.confirm('删除量子比特及其关联门，是否继续？')) return;
-                                dispatch(removeQubit(active.id));
-                            }}><FontAwesomeIcon icon={faTrash} /></button></header>
-                            {(['theta', 'phi'] as const).map((axis, i) => <label className={`angle angle-${i}`} key={axis}>
-                                <span>{['θ', 'φ'][i]}</span><input aria-label={`q${index} ${axis}`} type="range" min={axis === 'theta' ? 0 : -180} max="180" step="1"
-                                    disabled={measuring || vector.radius < 0.00000001} value={stateAngles[axis] * 180 / Math.PI} onChange={event => setStateAngle(axis, Number(event.target.value) * Math.PI / 180)} />
-                                <output>{vector.radius < 0.00000001 ? '—' : `${(stateAngles[axis] * 180 / Math.PI).toFixed(0)}°`}</output>
-                            </label>)}
-                            <aside className="state-readout"><h2>{measuring ? `${measurementPhase}目标联合概率` : '联合概率'}</h2><div className="probability-list">
-                                {output.probabilities.map((probability, i) => probability > 0.000001 && <div key={i}>
-                                    <code>|{i.toString(2).padStart(program.qubits.length, '0')}⟩</code><meter min="0" max="1" value={probability} /><span>{(probability * 100).toFixed(1)}%</span>
-                                </div>)}
-                            </div>{program.qubits.length > 1 && <span className="basis-order">q{program.qubits.length - 1} … q0</span>}</aside>
-                            <h2>参数映射</h2>{patchRows(true)}
-                            <details className="preparation-details"><summary>初始态</summary>
+                        <div className="performance-side" ref={performanceSide}>
+                            <section className="performance-patch" aria-label="演奏接线" data-connecting={connecting}>
+                                <div className="performance-patch-tools">
+                                    <header><h2>参数映射</h2>
+                                        <button type="button" aria-pressed={allPerformanceParams}
+                                            onClick={() => setAllPerformanceParams(!allPerformanceParams)}>全部参数</button>
+                                    </header>
+                                    <div className="performance-output">
+                                        <span>q{index} 输出</span>
+                                        {patchPorts(active.id, index)}
+                                    </div>
+                                </div>
+                                {patchRows(true, false, true)}
+                            </section>
+                            <section className="preparation">
+                                <header><h2>量子比特 · q{index}</h2><button title="删除量子比特" aria-label="删除量子比特" disabled={program.qubits.length === 1} onClick={() => {
+                                    if (program.gates.some(g => g.target === active.id || g.control === active.id) && !window.confirm('删除量子比特及其关联门，是否继续？')) return;
+                                    dispatch(removeQubit(active.id));
+                                }}><FontAwesomeIcon icon={faTrash} /></button></header>
                                 {(['theta', 'phi'] as const).map((axis, i) => <label className={`angle angle-${i}`} key={axis}>
-                                    <span>{['θ', 'φ'][i]}</span><input aria-label={`q${index} 初始 ${axis}`} type="range" min={axis === 'theta' ? 0 : -180} max="180" step="1"
-                                        disabled={measuring} value={active[axis] * 180 / Math.PI}
-                                        onChange={event => dispatch(setQubitAngle({ id: active.id, axis, value: Number(event.target.value) * Math.PI / 180 }))} />
-                                    <output>{(active[axis] * 180 / Math.PI).toFixed(0)}°</output>
+                                    <span>{['θ', 'φ'][i]}</span><input aria-label={`q${index} ${axis}`} type="range" min={axis === 'theta' ? 0 : -180} max="180" step="1"
+                                        disabled={measuring || vector.radius < 0.00000001} value={stateAngles[axis] * 180 / Math.PI} onChange={event => setStateAngle(axis, Number(event.target.value) * Math.PI / 180)} />
+                                    <output>{vector.radius < 0.00000001 ? '—' : `${(stateAngles[axis] * 180 / Math.PI).toFixed(0)}°`}</output>
                                 </label>)}
-                            </details>
-                        </section>
+                                <aside className="state-readout"><h2>{measuring ? `${measurementPhase}目标联合概率` : '联合概率'}</h2><div className="probability-list">
+                                    {output.probabilities.map((probability, i) => probability > 0.000001 && <div key={i}>
+                                        <code>|{i.toString(2).padStart(program.qubits.length, '0')}⟩</code><meter min="0" max="1" value={probability} /><span>{(probability * 100).toFixed(1)}%</span>
+                                    </div>)}
+                                </div>{program.qubits.length > 1 && <span className="basis-order">q{program.qubits.length - 1} … q0</span>}</aside>
+                                <details className="preparation-details"><summary>初始态</summary>
+                                    {(['theta', 'phi'] as const).map((axis, i) => <label className={`angle angle-${i}`} key={axis}>
+                                        <span>{['θ', 'φ'][i]}</span><input aria-label={`q${index} 初始 ${axis}`} type="range" min={axis === 'theta' ? 0 : -180} max="180" step="1"
+                                            disabled={measuring} value={active[axis] * 180 / Math.PI}
+                                            onChange={event => dispatch(setQubitAngle({ id: active.id, axis, value: Number(event.target.value) * Math.PI / 180 }))} />
+                                        <output>{(active[axis] * 180 / Math.PI).toFixed(0)}°</output>
+                                    </label>)}
+                                </details>
+                            </section>
+                        </div>
                         <section className="state-view" aria-label="量子比特状态">
                             <header><h2>布洛赫球</h2><div className="state-tools"><span>{measuring ? `${measurementPhase}中` : quantum.measurement ? '测量态' : '电路输出'}</span></div></header>
                             <div className="bloch-grid" ref={blochGrid}>
@@ -621,26 +652,14 @@ export default function Workbench() {
                         <header><h2>声音参数映射</h2><button type="button" aria-pressed={onlyActiveRoutes}
                             onClick={() => setOnlyActiveRoutes(!onlyActiveRoutes)}>仅当前球</button></header>
                         <p className="editor-hint">将球的输出拖到声音参数。也可以先点输出，再点参数旁的端子。</p>
-                        <div className="patch-layout" data-connecting={!!selectedSource || preview?.item.kind === 'patch'}>
+                        <div className="patch-layout" data-connecting={connecting}>
                             <aside className="patch-spheres" aria-label="布洛赫球输出">
                                 {program.qubits.map((qubit, i) => <article className="patch-sphere" key={qubit.id}
                                     data-selected={qubit.id === active.id}>
                                     <h3>q{i}</h3>
                                     <BlochView vector={displayVectors[i]} rotation={displayRotations[i]} disabled={measuring} label={`q${i}`}
                                         onRotate={(delta: Rotation) => dispatch(rotateQubit({ id: qubit.id, delta }))} />
-                                    <div className="patch-ports">
-                                        {components.map(component => {
-                                            const armed = selectedSource?.qubit === qubit.id && selectedSource.component === component;
-                                            const linked = routes.some(route => route.qubit === qubit.id && route.component === component);
-                                            return <button type="button" key={component} className="patch-port"
-                                                data-component={component} data-connected={linked} aria-pressed={armed}
-                                                aria-label={`从 q${i} ${labelComponent(component)} 连接`}
-                                                title={component === 'gesture' ? '旋转角度，0° 到 180°' : undefined}
-                                                onPointerDown={event => drag.start(event, { kind: 'patch', source: { qubit: qubit.id, component } })}
-                                                onClick={() => setPatchSource(armed ? null : { qubit: qubit.id, component })}>
-                                                {labelComponent(component)}</button>;
-                                        })}
-                                    </div>
+                                    {patchPorts(qubit.id, i)}
                                 </article>)}
                             </aside>
                             {patchRows(false, onlyActiveRoutes, true)}

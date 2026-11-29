@@ -59,9 +59,9 @@
 .qubit-strip button:last-child { min-width: 34px; }
 .qubit-strip button span { color: inherit; opacity: .75; font-size: 11px; }
 .qubits-view { flex: 1; display: grid; grid-template-columns: 300px minmax(280px,1fr); min-height: 0; }
-.preparation { min-height: 0; overflow-y: auto; padding-right: 24px; scrollbar-width: thin; }
+.performance-side { min-width: 0; min-height: 0; overflow-y: auto; padding-right: 16px; scrollbar-width: thin; scroll-padding-top: 100px; }
+.preparation { margin-top: 14px; padding-top: 8px; border-top: 1px solid var(--line); }
 .preparation > header { min-height: 30px; margin-bottom: 4px; }
-.preparation > h2 { border-bottom: 1px solid var(--line); padding: 12px 0 8px; }
 .preparation-details { margin-top: 12px; border-top: 1px solid var(--line); padding: 10px 0 2px; }
 .preparation-details summary { cursor: pointer; font-size: 11px; color: var(--muted); min-height: 24px; }
 .angle { display: flex; align-items: center; gap: 10px; margin: 4px 0; }
@@ -119,6 +119,19 @@
 .compact .route-source select { font-size: 11px; min-height: 26px; padding: 2px 5px; }
 .compact .endpoint { gap: 4px; }.compact .endpoint > span { width: 8px; }.compact .endpoint output { min-width: 24px; }
 .compact .endpoint input { height: 18px; }
+.performance-patch-tools { position: sticky; top: 0; z-index: 1; padding: 0 0 8px; background: var(--surface); }
+.performance-patch-tools header { min-height: 30px; margin-bottom: 5px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.performance-patch-tools header button { min-height: 26px; padding: 3px 7px; font-size: 11px; }
+.performance-output { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 9px; }
+.performance-output > span { white-space: nowrap; color: var(--muted); font-size: 11px; }
+.workbench .performance-patch .patch-port { min-height: 26px; }
+.performance-patch .compact .route-row { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); }
+.performance-patch .compact .route-name { justify-content: flex-start; gap: 5px; }
+.performance-patch .compact .route-name span { font-size: 12px; }
+.performance-patch .compact .route-name output { margin-left: auto; }
+.performance-patch .compact .endpoint { grid-column: auto; min-width: 0; }
+.performance-patch .endpoint input { min-width: 0; }
+.workbench .performance-patch :is(.patch-jack, .reverse-range) { min-width: 26px; min-height: 26px; }
 .patch-view { max-width: 1200px; margin: auto; }
 .workbench .patch-view > header button { border-color: var(--line); }
 .editor-hint { color: var(--muted); font-size: 12px; line-height: 1.5; }
@@ -129,12 +142,12 @@
 .patch-sphere h3 { font: inherit; font-variant-numeric: tabular-nums; margin: 0; color: var(--muted); }
 .patch-sphere .bloch-stage { height: 110px; min-height: 0; touch-action: none; }
 .patch-ports { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)) minmax(26px, 1.4fr); gap: 3px; }
-.patch-layout [data-component="x"], .patch-lead[data-component="x"] { --signal: var(--coral); }
-.patch-layout [data-component="y"], .patch-lead[data-component="y"] { --signal: #eaa6cc; }
-.patch-layout [data-component="z"], .patch-lead[data-component="z"] { --signal: var(--teal); }
-.patch-layout [data-component="p1"], .patch-lead[data-component="p1"] { --signal: #d4c28b; }
-.patch-layout [data-component="radius"], .patch-lead[data-component="radius"] { --signal: #b1c8e3; }
-.patch-layout [data-component^="gesture"], .patch-lead[data-component^="gesture"] { --signal: #c5aee8; }
+:is(.patch-layout, .performance-patch) [data-component="x"], .patch-lead[data-component="x"] { --signal: var(--coral); }
+:is(.patch-layout, .performance-patch) [data-component="y"], .patch-lead[data-component="y"] { --signal: #eaa6cc; }
+:is(.patch-layout, .performance-patch) [data-component="z"], .patch-lead[data-component="z"] { --signal: var(--teal); }
+:is(.patch-layout, .performance-patch) [data-component="p1"], .patch-lead[data-component="p1"] { --signal: #d4c28b; }
+:is(.patch-layout, .performance-patch) [data-component="radius"], .patch-lead[data-component="radius"] { --signal: #b1c8e3; }
+:is(.patch-layout, .performance-patch) [data-component^="gesture"], .patch-lead[data-component^="gesture"] { --signal: #c5aee8; }
 .workbench .patch-port { min-width: 0; min-height: 34px; padding: 4px 0; color: var(--signal); font-size: 10px; border-color: #6a6a67; background: #2b2c2c; }
 .patch-ports :is([data-component="gestureX"], [data-component="gestureUp"], [data-component="gestureDown"]) { grid-column: span 2; }
 .workbench .patch-port[data-connected="true"] { box-shadow: inset 0 -2px var(--signal); }
@@ -147,8 +160,8 @@
 .patch-jack, .patch-port { -webkit-tap-highlight-color: transparent; }
 .patch-jack::before { content: ""; width: 10px; height: 10px; border: 2px solid currentColor; border-radius: 50%; }
 .patch-jack[data-connected="true"]::before { background: currentColor; box-shadow: inset 0 0 0 2px #313131; }
-.patch-layout[data-connecting="true"] .patch-jack { border-color: currentColor; }
-.patch-layout [data-drop-active="true"] { background: #2d4640; box-shadow: inset 2px 0 var(--teal); }
+:is(.patch-layout, .performance-patch)[data-connecting="true"] .patch-jack { border-color: currentColor; }
+:is(.patch-layout, .performance-patch) [data-drop-active="true"] { background: #2d4640; box-shadow: inset 2px 0 var(--teal); }
 .patch-lead { position: fixed; z-index: 20; height: 2px; transform-origin: left center; border-radius: 2px; background: var(--signal); box-shadow: 0 1px 4px #111b; pointer-events: none; }
 .mapping-empty { color: var(--muted); padding: 14px 0; }
 .circuit-view { min-width: 0; }.gate-tools { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
@@ -291,8 +304,9 @@
     .engine-tabs button { min-width: 60px; }.runtime-status span { display: none; }
     .wb-content--qubits { display: block; }
     .qubits-view { grid-template-columns: 1fr; min-height: 0; }
-    .preparation { grid-row: 2; padding: 12px 0 0; overflow: visible; }
-    .preparation .compact, .preparation > h2 { display: none; }
+    .performance-side { grid-row: 2; padding: 12px 0 0; overflow: visible; }
+    .performance-patch-tools { position: static; }
+    .workbench .performance-patch .patch-port { min-height: 34px; }
     .state-view { grid-row: 1; padding: 4px 12px 0; }
     .bloch-overview-item .bloch-stage { flex: none; min-height: 0; height: 190px; }
     .vector-values { gap: 18px; padding: 8px 0 12px; }
@@ -374,7 +388,6 @@
 .workbench--perform .wb-nav,
 .workbench--perform .preparation,
 .workbench--perform .qubit-strip button:last-child { display: none; }
-.workbench--perform .qubits-view { grid-template-columns: minmax(0, 1fr); }
 .workbench--perform .performance-bottom, .workbench--perform .performance-toolbar { max-width: 1440px; }
 @media (min-width: 801px) and (min-height: 860px) {
     .workbench--perform .piano, .workbench--perform .piano-key.white { height: 136px; }
