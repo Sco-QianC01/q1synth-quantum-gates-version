@@ -21,12 +21,13 @@ export function usePointerDrag<Item, Drop>(
     const [preview, setPreview] = useState<(Gesture<Item> & { x: number; y: number; target: Drop | null }) | null>(null);
     useEffect(() => () => cancelAnimationFrame(frame.current), []);
 
-    const start = (event: PointerEvent<HTMLButtonElement>, item: Item) => {
+    const start = (event: PointerEvent<Element>, item: Item, origin?: { x: number; y: number }) => {
         if (!event.isPrimary || event.button !== 0 || gesture.current) return;
         const box = event.currentTarget.getBoundingClientRect();
         event.currentTarget.setPointerCapture(event.pointerId);
         gesture.current = {
-            item, pointer: event.pointerId, originX: box.x + box.width / 2, originY: box.y + box.height / 2,
+            item, pointer: event.pointerId, originX: origin?.x ?? box.x + box.width / 2,
+            originY: origin?.y ?? box.y + box.height / 2,
             startX: event.clientX, startY: event.clientY, dragging: false,
         };
     };

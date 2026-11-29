@@ -415,6 +415,40 @@ async function main() {
         await pianoOn();
         await pianoOff();
         await page.evaluate(() => { window.__grains = []; });
+        const wire = param => page.locator(`path[data-cable-param="${param}"]`);
+        const outputPort = name => page.getByRole('button', { name, exact: true });
+        const wirePoint = locator => locator.evaluate(element => {
+            const matrix = element.getScreenCTM();
+            const length = element.getTotalLength();
+            for (const portion of [0.36, 0.48, 0.62, 0.75, 0.83, 0.92, 0.96, 0.24, 0.14]) {
+                const point = element.getPointAtLength(portion * length).matrixTransform(matrix);
+                if (document.elementFromPoint(point.x, point.y) === element) return { x: point.x, y: point.y };
+            }
+            throw new Error('No visible hit area for ' + element.dataset.cableParam);
+        });
+        const originalCables = await Promise.all(['bend', 'reverb', 'amp'].map(param => wire(param).evaluate(element => {
+            const board = element.closest('.qubits-view');
+            const port = [...board.querySelectorAll('[data-cable-wire]')].find(port =>
+                port.dataset.outputQubit === element.dataset.cableQubit && port.dataset.component === element.dataset.cableComponent);
+            const jack = board.querySelector('[data-cable-input="' + element.dataset.cableParam + '"]');
+            const matrix = element.getScreenCTM();
+            const start = element.getPointAtLength(0).matrixTransform(matrix);
+            const end = element.getPointAtLength(element.getTotalLength()).matrixTransform(matrix);
+            const gap = (point, { x, y, width, height }) => Math.hypot(point.x - x - width / 2, point.y - y - height / 2);
+            return { color: getComputedStyle(element).color, source: element.dataset.cableQubit,
+                visibility: getComputedStyle(element).visibility,
+                error: Math.max(gap(start, port.getBoundingClientRect()), gap(end, jack.getBoundingClientRect())) };
+        })));
+        assert.deepEqual(originalCables.map(item => item.source), ['q0', 'q1', 'q2']);
+        assert.equal(new Set(originalCables.map(item => item.color)).size, 3);
+        assert.ok(originalCables.every(item => item.visibility === 'visible' && item.error < 1), JSON.stringify(originalCables));
+        const selectedPoint = await wirePoint(wire('amp'));
+        await page.mouse.click(selectedPoint.x, selectedPoint.y);
+        assert.equal(await outputPort('从 q2 拖动 连接').getAttribute('data-cable-active'), 'true');
+        assert.equal(await livePatch.getByRole('button', { name: '接入增益', exact: true }).getAttribute('data-cable-active'), 'true');
+        assert.equal(await wire('bend').locator('..').getAttribute('data-dimmed'), 'true');
+        await page.keyboard.press('Escape');
+        assert.equal(await wire('bend').locator('..').getAttribute('data-dimmed'), null);
         const heldSound = async () => {
             await page.waitForTimeout(150);
             const peak = await readPeak();
@@ -423,28 +457,29 @@ async function main() {
             assert.equal(await page.locator('.piano-key.held').count(), 1);
             return { peak, pitch };
         };
-        const live = { initial: await heldSound() };
+        const live = { initial: await heldSound(), originalCables };
         await dragSphere(0, 0.2, 0);
         live.dragged = await heldSound();
         assert.ok(live.dragged.pitch > live.initial.pitch * 1.12, 'Dragging q0 did not bend the held pitch');
 
         await dragSphere(1, 0.22, 0);
         await button('快速选择量子比特 q1').click();
-        const port = livePatch.getByRole('button', { name: '从 q1 拖动 连接', exact: true });
+        const port = outputPort('从 q1 拖动 连接');
         const target = livePatch.getByRole('button', { name: '接入滑音（半音）', exact: true });
         const dragPatch = async (origin, destination) => {
             await destination.scrollIntoViewIfNeeded();
-            await origin.scrollIntoViewIfNeeded();
-            const from = await origin.boundingBox();
+            const svg = await origin.evaluate(element => element instanceof SVGPathElement);
+            if (!svg) await origin.scrollIntoViewIfNeeded();
+            const from = svg ? await wirePoint(origin) : await origin.boundingBox();
             const to = await destination.boundingBox();
-            await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+            await page.mouse.move(from.x + (svg ? 0 : from.width / 2), from.y + (svg ? 0 : from.height / 2));
             await page.mouse.down();
             await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 12 });
             await page.mouse.up();
         };
         await dragPatch(port, target);
         const source = livePatch.getByLabel('滑音（半音）来源', { exact: true });
-        const cable = livePatch.getByRole('button', { name: '移动滑音（半音）线缆', exact: true });
+        const cable = wire('bend');
         const range = livePatch.getByRole('group', { name: '滑音（半音）范围', exact: true });
         const value = livePatch.getByLabel('滑音（半音）当前值', { exact: true });
         assert.equal(await source.inputValue(), 'q1:gesture');
@@ -487,7 +522,7 @@ async function main() {
         assert.equal(Number(await livePatch.getByLabel('滑音（半音）范围 B').inputValue()), a);
 
         await button('快速选择量子比特 q2').click();
-        const q2Port = livePatch.getByRole('button', { name: '从 q2 拖动 连接', exact: true });
+        const q2Port = outputPort('从 q2 拖动 连接');
         await dragPatch(cable, q2Port);
         assert.equal(await source.inputValue(), 'q2:gesture');
         assert.ok(await cable.isVisible());
@@ -505,7 +540,7 @@ async function main() {
         await dragPatch(cable, livePatch.getByRole('button', { name: '接入混响', exact: true }));
         assert.equal(await source.inputValue(), '');
         assert.equal(await livePatch.getByLabel('混响来源', { exact: true }).inputValue(), 'q2:gesture');
-        assert.ok(await livePatch.getByRole('button', { name: '移动混响线缆', exact: true }).isVisible());
+        assert.equal(await wire('reverb').getAttribute('data-cable-qubit'), 'q2');
         live.targetMoved = await heldSound();
         await q2Port.click();
         await target.click();
@@ -532,7 +567,8 @@ async function main() {
         assert.equal(Number(await field('滑音（半音）范围 A').inputValue()), b);
         assert.equal(Number(await field('滑音（半音）范围 B').inputValue()), a);
         await button('演奏模式').click();
-        assert.ok(await cable.isVisible());
+        await cable.waitFor({ state: 'visible' });
+        assert.equal(await cable.getAttribute('data-cable-qubit'), 'q2');
         await button('退出演奏').click();
 
         await openPreset('弦雾漂移');

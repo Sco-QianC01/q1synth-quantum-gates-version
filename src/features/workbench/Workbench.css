@@ -58,8 +58,8 @@
 .qubit-strip button { min-width: 68px; border-color: var(--line); display: flex; justify-content: center; align-items: center; gap: 12px; }
 .qubit-strip button:last-child { min-width: 34px; }
 .qubit-strip button span { color: inherit; opacity: .75; font-size: 11px; }
-.qubits-view { flex: 1; display: grid; grid-template-columns: 300px minmax(280px,1fr); min-height: 0; }
-.performance-side { min-width: 0; min-height: 0; overflow-y: auto; padding-right: 16px; scrollbar-width: thin; scroll-padding-top: 100px; }
+.qubits-view { position: relative; flex: 1; display: grid; grid-template-columns: 300px minmax(280px,1fr); min-height: 0; }
+.performance-side { min-width: 0; min-height: 0; overflow-y: auto; padding-right: 18px; scrollbar-width: thin; scroll-padding-top: 44px; }
 .preparation { margin-top: 14px; padding-top: 8px; border-top: 1px solid var(--line); }
 .preparation > header { min-height: 30px; margin-bottom: 4px; }
 .preparation-details { margin-top: 12px; border-top: 1px solid var(--line); padding: 10px 0 2px; }
@@ -73,6 +73,7 @@
 .state-tools { display: flex; align-items: center; gap: 12px; font-size: 11px; }
 .state-tools button { color: var(--muted); }
 .bloch-grid { flex: 1; min-width: 0; min-height: 0; width: 100%; max-width: 1200px; align-self: center; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); grid-auto-rows: minmax(230px, 1fr); gap: 10px; overflow: auto; padding: 8px 2px 12px; }
+.qubits-view .bloch-grid { grid-auto-rows: minmax(252px, 1fr); row-gap: 26px; padding-top: 27px; }
 .bloch-overview-item { min-width: 0; display: flex; flex-direction: column; border: 1px solid #555; border-radius: 3px; background: #373737; padding: 4px 8px 2px; }
 .bloch-overview-item.selected { border-color: #66a99b; }
 .bloch-overview-item > header { min-height: 28px !important; display: flex; align-items: center; justify-content: space-between; }
@@ -119,33 +120,42 @@
 .compact .route-source select { font-size: 11px; min-height: 26px; padding: 2px 5px; }
 .compact .endpoint { gap: 4px; }.compact .endpoint > span { width: 8px; }.compact .endpoint output { min-width: 24px; }
 .compact .endpoint input { height: 18px; }
-.performance-patch-tools { position: sticky; top: 0; z-index: 1; padding: 0 0 8px; background: var(--surface); }
+.performance-patch-tools { position: sticky; top: 0; z-index: 4; padding: 0 0 5px; background: var(--surface); }
 .performance-patch-tools header { min-height: 30px; margin-bottom: 5px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .performance-patch-tools header button { min-height: 26px; padding: 3px 7px; font-size: 11px; }
 .performance-patch-actions { display: flex; align-items: center; gap: 4px; }
 .workbench .patch-disconnect { border: 1px dashed #85807d; color: var(--muted); }
 .workbench .patch-disconnect[aria-disabled="false"], .workbench .patch-disconnect[data-drop-active] { border-color: var(--coral); color: var(--coral); }
-.performance-output { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 9px; }
-.performance-output > span { white-space: nowrap; color: var(--muted); font-size: 11px; }
-.workbench .performance-patch .patch-port { min-height: 26px; }
-.performance-patch .compact .route-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 4px; }
+.performance-patch .compact .route-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1px 8px; padding: 3px 0; }
+.performance-patch .route-row[data-cable-active] { background: #414b49; }
 .performance-patch .compact .route-name { justify-content: flex-start; gap: 5px; }
 .performance-patch .compact .route-name span { font-size: 12px; }
 .performance-patch .compact .route-name output { margin-left: auto; color: #e0f6ed; }
-.performance-patch .route-source { display: grid; grid-template-columns: 27px minmax(0, 1fr); align-items: center; gap: 4px; }
-.performance-patch .route-source select { grid-column: 2; grid-row: 1; }
-.workbench .performance-patch .patch-jack { min-width: 24px; min-height: 26px; }
-.workbench .performance-patch .parameter-cable { min-width: 0; min-height: 26px; padding: 0; grid-column: 1; grid-row: 1; position: relative; cursor: grab; color: var(--signal); touch-action: none; user-select: none; }
-.parameter-cable::before { content: ""; position: absolute; left: -9px; right: -2px; top: calc(50% - 1px); height: 2px; background: currentColor; border-radius: 2px; }
-.parameter-cable::after { content: ""; position: absolute; right: -3px; top: calc(50% - 3px); width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-.parameter-cable[data-lifted] { opacity: .35; }
-.workbench .performance-patch .parameter-cable[aria-pressed="true"] { background: #2e3634; border-color: currentColor; }
+.performance-patch .route-source { display: grid; grid-template-columns: minmax(0, 1fr) 24px; align-items: center; gap: 4px; }
+.workbench .performance-patch .patch-jack { position: relative; z-index: 3; min-width: 24px; min-height: 24px; }
+.workbench .performance-patch .patch-jack[data-connected="true"] { cursor: grab; touch-action: none; }
+.workbench :is(.sphere-ports .patch-port, .performance-patch .patch-jack)[data-cable-active] {
+    border-color: currentColor; background: #293432; box-shadow: 0 0 9px currentColor;
+}
+.workbench .sphere-ports .patch-port {
+    position: relative; z-index: 3; min-height: 24px; padding: 2px 0; color: var(--cable-color); --signal: var(--cable-color);
+}
+.workbench .sphere-ports .patch-port[aria-pressed="true"] { color: #252e2b; }
+.workbench .bloch-overview-item .bloch-qubit-select { color: var(--cable-color); }
+.performance-cables { position: absolute; inset: 0; z-index: 2; pointer-events: none; overflow: hidden; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.performance-cables g[data-occluded] { visibility: hidden; }
+.performance-cables g[data-dimmed] { opacity: .26; }
+.performance-cables g[data-lifted] { opacity: .18; }
+.performance-cable-shadow { stroke: #242727; stroke-width: 4.5; }
+.performance-cable-line { stroke: currentColor; stroke-width: 2; }
+.performance-cables g:is([data-selected], :hover) .performance-cable-line { stroke-width: 3; }
+.performance-cable-hit { stroke: transparent; stroke-width: 12; pointer-events: stroke; cursor: grab; touch-action: none; }
 .performance-range { grid-column: 1 / -1; }
-.performance-rail { position: relative; height: 28px; }
+.performance-rail { position: relative; height: 26px; }
 .performance-range-track { position: absolute; top: calc(50% - 1px); inset-inline: 5px; height: 2px; border-radius: 1px; background: #2a2a2a; }
 .performance-range-track::before { content: ""; position: absolute; inset: 0 calc(100% - var(--range-end)) 0 var(--range-start); background: #878e89; }
 .performance-range-track i { position: absolute; left: var(--range-current); top: 50%; width: 6px; height: 6px; transform: translate(-50%, -50%); border-radius: 50%; background: #a2eddb; box-shadow: 0 0 4px #5bd6b780; }
-.workbench .performance-rail input[type="range"] { position: absolute; inset: 0 auto auto 0; height: 14px; touch-action: none; }
+.workbench .performance-rail input[type="range"] { position: absolute; inset: 0 auto auto 0; height: 13px; touch-action: none; }
 .workbench .performance-rail input[type="range"]:last-child { top: auto; bottom: 0; }
 .workbench .performance-rail input[type="range"]::-webkit-slider-runnable-track { border: 0; height: 0; background: none; }
 .workbench .performance-rail input[type="range"]::-moz-range-track { border: 0; height: 0; background: none; }
@@ -153,7 +163,7 @@
 .workbench .performance-rail input[type="range"]::-moz-range-thumb { height: 11px; background: #efe5d0; }
 .workbench .performance-rail input[type="range"]:last-child::-webkit-slider-thumb { background: #a8d6cc; }
 .workbench .performance-rail input[type="range"]:last-child::-moz-range-thumb { background: #a8d6cc; }
-.performance-range-values { display: flex; align-items: center; gap: 12px; min-height: 20px; color: var(--muted); font-size: 10px; }
+.performance-range-values { display: flex; align-items: center; gap: 12px; min-height: 19px; color: var(--muted); font-size: 10px; }
 .performance-range-values output { color: var(--text); }
 .workbench .performance-range-values .reverse-range { min-width: 24px; min-height: 19px; margin-left: auto; padding: 0; font-size: 11px; }
 .patch-view { max-width: 1200px; margin: auto; }
@@ -307,6 +317,10 @@
 .measure-controls progress::-webkit-progress-bar { background: #303030; }.measure-controls progress::-webkit-progress-value { background: var(--teal); }
 .wb-footer { display: flex; flex-shrink: 0; justify-content: space-between; gap: 12px; padding: 7px 24px; border-top: 1px solid #585858; background: #343434; font-size: 10px; color: var(--muted); }
 @media (min-width: 1600px) { .qubits-view { grid-template-columns: 340px minmax(300px,1fr); } }
+@media (min-width: 900px) {
+    .sphere-ports { grid-template-columns: repeat(6, minmax(16px, 1fr)) repeat(3, minmax(29px, 1.3fr)); }
+    .sphere-ports :is([data-component="gestureX"], [data-component="gestureUp"], [data-component="gestureDown"]) { grid-column: auto; }
+}
 @media (max-width: 1150px) { .qubits-view { grid-template-columns: 270px 1fr; }.bloch-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(210px, 1fr); }.route-row { gap: 12px; grid-template-columns: 90px 100px minmax(120px,1fr) minmax(120px,1fr); }.master-volume { width: 120px; }.performance-toolbar { flex-wrap: wrap; }.wb-header { gap: 10px; }.wb-header h1 span { display: none; }.performance-envelopes { gap: 16px; }.performance-envelopes .envelope { gap: 8px; }.performance-envelopes .envelope + .envelope { padding-left: 16px; }.performance-envelopes .envelope label { display: flex; gap: 2px; }.performance-envelopes .envelope output { font-size: 10px; } }
 @media (min-width: 801px) and (max-height: 850px) {
     .performance { padding-top: 8px; padding-bottom: 8px; }
@@ -329,7 +343,7 @@
     .wb-content--qubits { display: block; }
     .qubits-view { grid-template-columns: 1fr; min-height: 0; }
     .performance-side { grid-row: 2; padding: 12px 0 0; overflow: visible; }
-    .workbench .performance-patch .patch-port { min-height: 34px; }
+    .qubits-view .bloch-grid { grid-auto-rows: minmax(252px, auto); }
     .state-view { grid-row: 1; padding: 4px 12px 0; }
     .bloch-overview-item .bloch-stage { flex: none; min-height: 0; height: 190px; }
     .vector-values { gap: 18px; padding: 8px 0 12px; }
@@ -364,7 +378,7 @@
     .qubit-strip { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 3px; }
     .qubit-strip button { flex-shrink: 0; min-width: 58px; gap: 6px; }
     .wb-content--qubits { scroll-padding-top: 50px; }
-    .wb-content--qubits .qubit-strip { position: sticky; top: 0; z-index: 2; background: var(--surface); }
+    .wb-content--qubits .qubit-strip { position: sticky; top: 0; z-index: 5; background: var(--surface); }
     .performance-patch-tools { top: 36px; }
     .bloch-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(190px, auto); gap: 7px; }
     .bloch-overview-item { padding-left: 5px; padding-right: 5px; }
