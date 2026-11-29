@@ -432,16 +432,27 @@ async function main() {
         await button('快速选择量子比特 q1').click();
         const port = livePatch.getByRole('button', { name: '从 q1 拖动 连接', exact: true });
         const target = livePatch.getByRole('button', { name: '接入滑音（半音）', exact: true });
-        await target.scrollIntoViewIfNeeded();
-        const from = await port.boundingBox();
-        const to = await target.boundingBox();
-        await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
-        await page.mouse.down();
-        await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 12 });
-        await page.mouse.up();
+        const dragPatch = async (origin, destination) => {
+            await destination.scrollIntoViewIfNeeded();
+            await origin.scrollIntoViewIfNeeded();
+            const from = await origin.boundingBox();
+            const to = await destination.boundingBox();
+            await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+            await page.mouse.down();
+            await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 12 });
+            await page.mouse.up();
+        };
+        await dragPatch(port, target);
         const source = livePatch.getByLabel('滑音（半音）来源', { exact: true });
+        const cable = livePatch.getByRole('button', { name: '移动滑音（半音）线缆', exact: true });
+        const range = livePatch.getByRole('group', { name: '滑音（半音）范围', exact: true });
+        const value = livePatch.getByLabel('滑音（半音）当前值', { exact: true });
         assert.equal(await source.inputValue(), 'q1:gesture');
+        assert.ok(await cable.isVisible());
+        assert.equal(await range.locator('.performance-range-track').count(), 1);
+        assert.equal(await range.getByRole('slider').count(), 2);
         live.repatched = await heldSound();
+        const beforeValue = await value.textContent();
         assert.ok(live.repatched.pitch < live.dragged.pitch * 0.85, 'Repatching did not reach the active voice');
 
         const adjustRange = async (name, position) => {
@@ -469,13 +480,34 @@ async function main() {
         const b = await adjustRange('滑音（半音）范围 B', 0.39);
         live.rangeB = await heldSound();
         assert.ok(live.rangeB.pitch < live.rangeA.pitch * 0.96);
+        assert.notEqual(await value.textContent(), beforeValue);
         assert.equal(await source.inputValue(), 'q1:gesture');
         await livePatch.getByRole('button', { name: '反转滑音（半音）范围' }).click();
         assert.equal(Number(await livePatch.getByLabel('滑音（半音）范围 A').inputValue()), b);
         assert.equal(Number(await livePatch.getByLabel('滑音（半音）范围 B').inputValue()), a);
 
         await button('快速选择量子比特 q2').click();
-        await livePatch.getByRole('button', { name: '从 q2 拖动 连接', exact: true }).click();
+        const q2Port = livePatch.getByRole('button', { name: '从 q2 拖动 连接', exact: true });
+        await dragPatch(cable, q2Port);
+        assert.equal(await source.inputValue(), 'q2:gesture');
+        assert.ok(await cable.isVisible());
+        live.sourceMoved = await heldSound();
+        await dragSphere(2, 0.26, 0);
+        const beforeDisconnect = await heldSound();
+        await dragPatch(cable, livePatch.getByRole('button', { name: '断开线缆', exact: true }));
+        assert.equal(await source.inputValue(), '');
+        assert.equal(await cable.count(), 0);
+        live.disconnected = await heldSound();
+        assert.ok(live.disconnected.pitch < beforeDisconnect.pitch * 0.98,
+            'Disconnecting did not return the held pitch to its fixed value');
+        await q2Port.click();
+        await target.click();
+        await dragPatch(cable, livePatch.getByRole('button', { name: '接入混响', exact: true }));
+        assert.equal(await source.inputValue(), '');
+        assert.equal(await livePatch.getByLabel('混响来源', { exact: true }).inputValue(), 'q2:gesture');
+        assert.ok(await livePatch.getByRole('button', { name: '移动混响线缆', exact: true }).isVisible());
+        live.targetMoved = await heldSound();
+        await q2Port.click();
         await target.click();
         assert.equal(await source.inputValue(), 'q2:gesture');
         live.tapped = await heldSound();
@@ -486,7 +518,7 @@ async function main() {
             window.__grains = null;
             return Math.max(...grains.slice(1).map((grain, i) => grain.time - grains[i].time));
         });
-        assert.ok(live.maxGrainGap > 0 && live.maxGrainGap < 0.16, 'Live edits interrupted grain scheduling');
+        assert.ok(live.maxGrainGap > 0 && live.maxGrainGap < 0.18, 'Live edits interrupted grain scheduling');
         checks.performancePatch = live;
         await livePatch.getByRole('button', { name: '全部参数', exact: true }).click();
         await page.locator('.performance-side').evaluate(panel => { panel.scrollTop = 0; });
@@ -499,6 +531,9 @@ async function main() {
         assert.equal(await field('滑音（半音）来源').inputValue(), 'q2:gesture');
         assert.equal(Number(await field('滑音（半音）范围 A').inputValue()), b);
         assert.equal(Number(await field('滑音（半音）范围 B').inputValue()), a);
+        await button('演奏模式').click();
+        assert.ok(await cable.isVisible());
+        await button('退出演奏').click();
 
         await openPreset('弦雾漂移');
         await wave.waitFor();

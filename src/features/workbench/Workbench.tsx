@@ -10,7 +10,7 @@ import { addQubit, removeQubit, setQubitAngle, rotateQubit, setQubitRotation, ad
 import { quantumGateNames, QuantumGate, QuantumOperation, Rotation } from '../../quantum/model';
 import { identityRotation, rotationBetween } from '../../quantum/rotation';
 import { useMeasurement } from '../../quantum/useMeasurement';
-import { components, Component, Route, setRoute, disconnectRoute, replaceRoutes, formatQuantumParams, sourceValue } from '../../patching/patchingSlice';
+import { components, Component, Route, setRoute, disconnectRoute, moveRoute, replaceRoutes, formatQuantumParams, sourceValue } from '../../patching/patchingSlice';
 import { loadState, setSynth, setParam, reverseParamRange, setSample, setMeasureTime, setResetAfterMeasure, updateSamples, synthTypes, SynthType, Param } from '../../synthesis/synthesisSlice';
 import { scaleParamValue } from '../../synthesis/mapping';
 import { effectParams, genericParams, synthesisParams, usesSampleBuffer } from '../../synthesis/params';
@@ -43,9 +43,10 @@ const componentLabels: Record<Component, string> = {
 const directionArrows: Partial<Record<Component, string>> = { gestureX: '↔', gestureUp: '↑', gestureDown: '↓' };
 const labelComponent = (component: Component) => componentLabels[component];
 type PatchSource = Pick<Route, 'qubit' | 'component'>;
-type DragItem = { kind: 'new'; gate: QuantumGate } | { kind: 'gate'; operation: QuantumOperation } | { kind: 'patch'; source: PatchSource };
+type PatchLead = PatchSource & { from?: string };
+type DragItem = { kind: 'new'; gate: QuantumGate } | { kind: 'gate'; operation: QuantumOperation } | { kind: 'patch'; source: PatchLead };
 type DropTarget = { kind: 'circuit'; target: string; before?: string; cell: string; edge: 'left' | 'right' }
-    | { kind: 'patch'; param: string };
+    | { kind: 'patch'; param: string } | { kind: 'patch-output'; output: PatchSource } | { kind: 'patch-disconnect' };
 const isControlledGate = (gate: QuantumGate) => gate === 'CX' || gate === 'CZ' || gate === 'SWAP';
 const isRotationGate = (gate: QuantumGate) => gate === 'Rx' || gate === 'Ry' || gate === 'Rz';
 
@@ -94,7 +95,7 @@ export default function Workbench() {
     const [editingGateId, setEditingGateId] = useState<string | null>(null);
     const [onlyActiveRoutes, setOnlyActiveRoutes] = useState(false);
     const [allPerformanceParams, setAllPerformanceParams] = useState(false);
-    const [patchSource, setPatchSource] = useState<PatchSource | null>(null);
+    const [patchSource, setPatchSource] = useState<PatchLead | null>(null);
     const gateTools = useRef<HTMLDivElement>(null);
     const circuitScroll = useRef<HTMLDivElement>(null);
     const workbenchContent = useRef<HTMLDivElement>(null);
@@ -171,14 +172,30 @@ export default function Workbench() {
             setEditingGateId(null);
         } else dispatch(addGate(operation));
     };
-    const connectSource = (source: PatchSource, param: string) => {
-        if (!program.qubits.some(qubit => qubit.id === source.qubit) || !params.some(p => p.id === param)) return;
-        dispatch(setRoute({ param, ...source }));
+    const canUseSource = ({ qubit, component, from }: PatchLead) =>
+        program.qubits.some(item => item.id === qubit) &&
+        (!from || routes.some(route => route.param === from && route.qubit === qubit && route.component === component));
+    const connectSource = ({ qubit, component, from }: PatchLead, param: string) => {
+        if (!canUseSource({ qubit, component, from }) || !params.some(p => p.id === param)) return;
+        if (from) dispatch(moveRoute({ from, to: param }));
+        else dispatch(setRoute({ param, qubit, component }));
+        setPatchSource(null);
+    };
+    const disconnectCable = (source: PatchLead) => {
+        if (source.from && canUseSource(source)) dispatch(disconnectRoute(source.from));
         setPatchSource(null);
     };
     const drag = usePointerDrag<DragItem, DropTarget>((item, x, y) => {
         const element = document.elementFromPoint(x, y);
         if (item.kind === 'patch') {
+            if (item.source.from) {
+                if (element?.closest('[data-patch-disconnect]')) return { kind: 'patch-disconnect' };
+                const output = element?.closest<HTMLElement>('[data-output-qubit]');
+                const { outputQubit, component } = output?.dataset ?? {};
+                if (outputQubit && components.includes(component as Component)) {
+                    return { kind: 'patch-output', output: { qubit: outputQubit, component: component as Component } };
+                }
+            }
             const param = element?.closest<HTMLElement>('[data-patch-param]')?.dataset.patchParam;
             return param ? { kind: 'patch', param } : null;
         }
@@ -193,8 +210,15 @@ export default function Workbench() {
             before: program.gates[column + Number(after)]?.id,
         };
     }, (item, drop) => {
-        if (item.kind === 'patch' && drop.kind === 'patch') connectSource(item.source, drop.param);
-        if (item.kind === 'patch' || drop.kind !== 'circuit') return;
+        if (item.kind === 'patch') {
+            if (drop.kind === 'patch') connectSource(item.source, drop.param);
+            if (drop.kind === 'patch-output' && item.source.from && canUseSource(item.source)) {
+                connectSource(drop.output, item.source.from);
+            }
+            if (drop.kind === 'patch-disconnect') disconnectCable(item.source);
+            return;
+        }
+        if (drop.kind !== 'circuit') return;
         const { target, before } = drop;
         if (item.kind === 'gate') {
             dispatch(dropGate({ id: item.operation.id, target, before }));
@@ -213,7 +237,7 @@ export default function Workbench() {
         const down = !panel && scrollAtEdge(workbenchContent.current, x, y);
         return across || panel || down;
     });
-    const selectedSource = patchSource && program.qubits.some(q => q.id === patchSource.qubit) ? patchSource : null;
+    const selectedSource = patchSource && canUseSource(patchSource) ? patchSource : null;
     const preview = drag.preview;
     const hovered = preview?.target;
     const arm = async () => {
@@ -341,27 +365,35 @@ export default function Workbench() {
         };
         dispatch(rotateQubit({ id: active.id, delta: rotationBetween(vector, target) }));
     };
-    const paramSlider = (param: Param, endpoint: number, suffix = '') => <input
+    const paramSlider = (param: Param, endpoint: number, suffix = '', displayValue?: number) => <input
         type="range" min="0" max="1" step="0.001" value={param.values[endpoint]}
+        aria-valuetext={displayValue === undefined ? undefined : String(displayValue)}
         aria-label={`${param.type}${suffix}`} onChange={event => dispatch(setParam({ id: param.id, valuesI: endpoint, value: Number(event.target.value) }))} />;
     const params = [...synthesis.params.xParams, ...synthesis.params.yParams, ...synthesis.params.zParams];
     const primaryParamIds = new Set(['n', ...synthesisParams[synthesis.synth].slice(0, 2).map(param => param.id),
-        'amp', 'pan', 'reverb', ...routes.map(route => route.param)]);
+        'bend', 'amp', 'pan', 'reverb', ...routes.map(route => route.param)]);
     const connecting = !!selectedSource || preview?.item.kind === 'patch';
     const patchPorts = (qubit: string, wire: number) => <div className="patch-ports" role="group" aria-label={`q${wire} 输出`}>
         {components.map(component => {
-            const armed = selectedSource?.qubit === qubit && selectedSource.component === component;
+            const armed = !selectedSource?.from && selectedSource?.qubit === qubit && selectedSource.component === component;
             const linked = routes.some(route => route.qubit === qubit && route.component === component);
             return <button type="button" key={component} className="patch-port"
                 data-component={component} data-connected={linked} aria-pressed={armed}
+                data-output-qubit={qubit}
+                data-drop-active={(hovered?.kind === 'patch-output' && hovered.output.qubit === qubit &&
+                    hovered.output.component === component) || undefined}
                 aria-label={`从 q${wire} ${labelComponent(component)} 连接`}
                 title={component === 'gesture' ? '旋转角度，0° 到 180°' : undefined}
                 onPointerDown={event => drag.start(event, { kind: 'patch', source: { qubit, component } })}
-                onClick={() => setPatchSource(armed ? null : { qubit, component })}>
+                onClick={() => {
+                    if (selectedSource?.from) connectSource({ qubit, component }, selectedSource.from);
+                    else setPatchSource(armed ? null : { qubit, component });
+                }}>
                 {labelComponent(component)}</button>;
         })}
     </div>;
     const patchRows = (compact: boolean, selectedOnly = false, jacks = false, group?: Param[]) => {
+        const live = compact && jacks;
         const visible = params.filter(param => (!compact || allPerformanceParams || primaryParamIds.has(param.id)) &&
             (!group || group.some(item => item.id === param.id)) &&
             (!selectedOnly || routes.some(route => route.param === param.id && route.qubit === active.id)));
@@ -370,14 +402,38 @@ export default function Workbench() {
         {visible.map(param => {
             const route = routes.find(item => item.param === param.id && program.qubits.some(q => q.id === item.qubit));
             const signal = route ? Math.max(0, Math.min(1, sourceValue(route, program, controls))) : 0;
+            const cable = route && { qubit: route.qubit, component: route.component, from: param.id };
+            const [a, b] = param.values;
+            const valueA = scaleParamValue(param, a);
+            const valueB = scaleParamValue(param, b);
+            const output = values[param.id];
+            const position = param.id === 'n' || param.max === param.min
+                ? a + (b - a) * signal : Math.max(0, Math.min(1, (output - param.min) / (param.max - param.min)));
+            const jack = jacks && <button type="button" className="patch-jack" aria-label={`接入${param.type}`}
+                title={`接入${param.type}`} data-connected={!!route} data-component={route?.component}
+                aria-disabled={!connecting} onClick={() => { if (selectedSource) connectSource(selectedSource, param.id); }} />;
+            const reverse = route && <button type="button" className="reverse-range" aria-label={`反转${param.type}范围`} title="交换 A / B"
+                disabled={a === b} onClick={() => dispatch(reverseParamRange(param.id))}>⇄</button>;
             return <div className="route-row" key={param.id} data-patch-param={jacks ? param.id : undefined}
                 data-drop-active={(hovered?.kind === 'patch' && hovered.param === param.id) || undefined}>
-                <div className="route-name">{jacks && <button type="button" className="patch-jack" aria-label={`接入${param.type}`}
-                    title={`接入${param.type}`} data-connected={!!route} data-component={route?.component}
-                    aria-disabled={!selectedSource && preview?.item.kind !== 'patch'}
-                    onClick={() => { if (selectedSource) connectSource(selectedSource, param.id); }} />}
-                    <span>{param.type}</span><output>{Number(values[param.id].toFixed(2))}</output></div>
-                <div className="route-source"><select aria-label={`${param.type}来源`} value={route ? `${route.qubit}:${route.component}` : ''}
+                <div className="route-name">{!live && jack}
+                    <span>{param.type}</span><output aria-label={live ? `${param.type}当前值` : undefined}>{Number(output.toFixed(2))}</output>
+                    {live && jack}
+                </div>
+                <div className="route-source">
+                {live && cable && <button type="button" className="parameter-cable" data-component={cable.component}
+                    aria-label={`移动${param.type}线缆`} title="拖动换接 · Delete 断开"
+                    aria-pressed={selectedSource?.from === param.id}
+                    data-lifted={(preview?.item.kind === 'patch' && preview.item.source.from === param.id) || undefined}
+                    onPointerDown={event => drag.start(event, { kind: 'patch', source: cable })}
+                    onClick={() => setPatchSource(selectedSource?.from === param.id ? null : cable)}
+                    onKeyDown={event => {
+                        if (event.key === 'Delete' || event.key === 'Backspace') {
+                            event.preventDefault();
+                            disconnectCable(cable);
+                        }
+                    }} />}
+                <select aria-label={`${param.type}来源`} value={route ? `${route.qubit}:${route.component}` : ''}
                     onChange={event => {
                         if (!event.target.value) dispatch(disconnectRoute(param.id));
                         else {
@@ -393,11 +449,22 @@ export default function Workbench() {
                     <meter min="0" max="1" value={signal} aria-label={`${param.type}来源读数`} />
                     <span>{Math.round(signal * 100)}%</span>
                 </div>}</div>
-                <div className="endpoint"><span>A</span>{paramSlider(param, 0, '范围 A')}<output>{scaleParamValue(param, param.values[0])}</output></div>
-                <div className="endpoint"><span>B</span>{paramSlider(param, 1, '范围 B')}<output>{scaleParamValue(param, param.values[1])}</output>
-                    {(!compact || jacks) && route && <button type="button" className="reverse-range" aria-label={`反转${param.type}范围`} title="交换 A / B"
-                        disabled={param.values[0] === param.values[1]} onClick={() => dispatch(reverseParamRange(param.id))}>⇄</button>}
-                </div>
+                {live ? <div className="performance-range" role="group" aria-label={`${param.type}范围`}>
+                    <div className="performance-rail" style={{
+                        '--range-start': `${Math.min(a, b) * 100}%`, '--range-end': `${Math.max(a, b) * 100}%`,
+                        '--range-current': `${position * 100}%`,
+                    } as React.CSSProperties}>
+                        <div className="performance-range-track" aria-hidden="true"><i /></div>
+                        {paramSlider(param, 0, '范围 A', valueA)}
+                        {paramSlider(param, 1, '范围 B', valueB)}
+                    </div>
+                    <div className="performance-range-values">
+                        <span>A <output>{valueA}</output></span><span>B <output>{valueB}</output></span>{reverse}
+                    </div>
+                </div> : <>
+                    <div className="endpoint"><span>A</span>{paramSlider(param, 0, '范围 A')}<output>{valueA}</output></div>
+                    <div className="endpoint"><span>B</span>{paramSlider(param, 1, '范围 B')}<output>{valueB}</output>{!compact && reverse}</div>
+                </>}
             </div>;
         })}
         </div>;
@@ -511,10 +578,15 @@ export default function Workbench() {
                         <div className="performance-side" ref={performanceSide}>
                             <section className="performance-patch" aria-label="演奏接线" data-connecting={connecting}>
                                 <div className="performance-patch-tools">
-                                    <header><h2>参数映射</h2>
+                                    <header><h2>参数映射</h2><div className="performance-patch-actions">
+                                        <button type="button" className="patch-disconnect" data-patch-disconnect
+                                            data-drop-active={hovered?.kind === 'patch-disconnect' || undefined}
+                                            aria-label="断开线缆" title="将线缆拖到这里断开"
+                                            aria-disabled={!selectedSource?.from && !(preview?.item.kind === 'patch' && preview.item.source.from)}
+                                            onClick={() => { if (selectedSource?.from) disconnectCable(selectedSource); }}>断开</button>
                                         <button type="button" aria-pressed={allPerformanceParams}
                                             onClick={() => setAllPerformanceParams(!allPerformanceParams)}>全部参数</button>
-                                    </header>
+                                    </div></header>
                                     <div className="performance-output">
                                         <span>q{index} 输出</span>
                                         {patchPorts(active.id, index)}

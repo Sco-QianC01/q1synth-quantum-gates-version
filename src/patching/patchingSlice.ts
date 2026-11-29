@@ -26,6 +26,11 @@ const slice = createSlice({
         disconnectRoute(state, { payload }: PayloadAction<string>) {
             return state.filter(route => route.param !== payload);
         },
+        moveRoute(state, { payload: { from, to } }: PayloadAction<{ from: string; to: string }>) {
+            const route = state.find(item => item.param === from);
+            if (!route || !to || from === to) return;
+            return [...state.filter(item => item.param !== from && item.param !== to), { ...route, param: to }];
+        },
         replaceRoutes(_state, { payload }: PayloadAction<Routes>) { return payload; },
     },
     extraReducers: builder => {
@@ -38,7 +43,7 @@ const slice = createSlice({
         });
     },
 });
-export const { setRoute, disconnectRoute, replaceRoutes } = slice.actions;
+export const { setRoute, disconnectRoute, moveRoute, replaceRoutes } = slice.actions;
 export default slice.reducer;
 
 type QuantumControls = Pick<QuantumResult, 'blochVectors' | 'marginalProbabilities'>;
