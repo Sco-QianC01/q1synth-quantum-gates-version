@@ -18,14 +18,15 @@ import { noteOn, noteOff, allNotesOff } from '../../performance/actions';
 import { usePerformanceInput } from '../../performance/usePerformanceInput';
 import { decodeProject, encodeProject, Project, storageKey } from '../../project/project';
 import { setProjectName, setSavedProject, markStorageRead } from '../../project/projectSlice';
+import { factoryPresets, factoryProject, presetSlots, presetSlotKey, presetSlotName } from '../../project/presets';
 import BlochView from './BlochView';
 import MidiMappingPanel from './MidiMappingPanel';
 import './Workbench.css';
 
 const tabs = [
-    { id: 'qubits', label: '量子位', icon: faAtom },
-    { id: 'circuit', label: '电路', icon: faCodeBranch },
-    { id: 'patch', label: '连线', icon: faSliders },
+    { id: 'qubits', label: '量子比特', icon: faAtom },
+    { id: 'circuit', label: '量子电路', icon: faCodeBranch },
+    { id: 'patch', label: '映射', icon: faSliders },
     { id: 'sound', label: '声音', icon: faWaveSquare },
     { id: 'midi', label: 'MIDI', icon: faPlug },
 ] as const;
@@ -60,7 +61,12 @@ export default function Workbench() {
     const [gate, setGate] = useState<QuantumGate>('H');
     const [control, setControl] = useState('');
     const [angle, setAngle] = useState(90);
+    const [presetsOpen, setPresetsOpen] = useState(false);
+    const [presetSlot, setPresetSlot] = useState(1);
+    const [slotEntries, setSlotEntries] = useState<(string | null)[]>([]);
+    const presetToggle = useRef<HTMLButtonElement>(null);
     const file = useRef<HTMLInputElement>(null);
+    const blochGrid = useRef<HTMLDivElement>(null);
     const pointerNotes = useRef(new Map<number, number>());
     const restored = useRef(false);
     const mounted = useRef(true);
@@ -151,6 +157,30 @@ export default function Workbench() {
         try { localStorage.setItem(storageKey, snapshot); dispatch(setSavedProject(snapshot)); setStatus('工程已保存'); }
         catch { setStatus('保存失败，浏览器存储不可用'); }
     };
+    const refreshSlots = () => {
+        try { setSlotEntries(presetSlots.map(slot => localStorage.getItem(presetSlotKey(slot)))); }
+        catch { setSlotEntries([]); setStatus('预设存储不可用'); }
+    };
+    const loadPreset = (read: () => Project) => {
+        try {
+            const preset = read();
+            if (snapshot !== saved && !window.confirm('载入预设将替换当前未保存的设置，是否继续？')) return;
+            restore(preset);
+            setPresetsOpen(false);
+            setStatus(`已载入预设：${preset.name || '未命名工程'}`);
+        } catch { setStatus('预设无法载入，当前工程已保留'); }
+    };
+    const writeSlot = (clear: boolean) => {
+        try {
+            const key = presetSlotKey(presetSlot);
+            const current = localStorage.getItem(key);
+            if (current !== null && !window.confirm(`${clear ? '清空' : '覆盖'}槽位 ${presetSlot}「${presetSlotName(current)}」？`)) return;
+            if (clear) localStorage.removeItem(key);
+            else localStorage.setItem(key, snapshot);
+            refreshSlots();
+            setStatus(`槽位 ${presetSlot} 已${clear ? '清空' : '保存'}`);
+        } catch { setStatus('无法写入预设，请检查浏览器存储'); }
+    };
     const exportProject = () => {
         const url = URL.createObjectURL(new Blob([snapshot], { type: 'application/json' }));
         const anchor = document.createElement('a');
@@ -228,6 +258,34 @@ export default function Workbench() {
                 <button title="保存工程" aria-label="保存工程" onClick={save}><FontAwesomeIcon icon={faSave} /></button>
                 <button title="打开工程" aria-label="打开工程" onClick={() => file.current?.click()}><FontAwesomeIcon icon={faFolderOpen} /></button>
                 <button title="导出工程" aria-label="导出工程" onClick={exportProject}><FontAwesomeIcon icon={faDownload} /></button>
+                <div className="preset-tool" onKeyDown={event => {
+                    if (event.key === 'Escape' && presetsOpen) {
+                        setPresetsOpen(false);
+                        presetToggle.current?.focus();
+                    }
+                }}>
+                    <button ref={presetToggle} type="button" aria-expanded={presetsOpen} aria-controls="workbench-presets" onClick={() => {
+                        if (!presetsOpen) refreshSlots();
+                        setPresetsOpen(!presetsOpen);
+                    }}>预设</button>
+                    <section className="preset-panel" id="workbench-presets" aria-label="预设库" hidden={!presetsOpen}>
+                        <h2>内置预设</h2>
+                        {factoryPresets.map(preset => <button key={preset.name} type="button" className="factory-preset"
+                            aria-label={`载入${preset.name}`}
+                            onClick={() => loadPreset(() => factoryProject(preset, synthesis.params.globalParams[0].values[0]))}>
+                            {preset.name}<span>{preset.description}</span>
+                        </button>)}
+                        <label className="preset-slot">自订槽位<select value={presetSlot} onChange={event => setPresetSlot(Number(event.target.value))}>
+                            {presetSlots.map(slot => <option key={slot} value={slot}>{slot} · {presetSlotName(slotEntries[slot - 1] ?? null)}</option>)}
+                        </select></label>
+                        <div className="preset-actions">
+                            <button type="button" onClick={() => writeSlot(false)}>存入当前</button>
+                            <button type="button" disabled={slotEntries[presetSlot - 1] == null} onClick={() => loadPreset(() =>
+                                decodeProject(localStorage.getItem(presetSlotKey(presetSlot)) ?? ''))}>载入槽位</button>
+                            <button type="button" disabled={slotEntries[presetSlot - 1] == null} onClick={() => writeSlot(true)}>清空槽位</button>
+                        </div>
+                    </section>
+                </div>
                 <input ref={file} type="file" accept=".json,.q1synth" onChange={importProject} hidden />
             </div>
             <button className="legacy-link" onClick={() => dispatch(setMode('advanced'))}>经典视图</button>
@@ -242,19 +300,25 @@ export default function Workbench() {
                 <div className="wb-toolbar">
                     <div className="engine-tabs" aria-label="声音引擎">{(['fm', 'granular', 'subtractive'] as const).map(synth =>
                         <button key={synth} aria-pressed={synthesis.synth === synth} onClick={() => dispatch(setSynth(synth))}>{synthLabels[synth]}</button>)}</div>
-                    <span className="runtime-status"><i className={audioReady ? 'on' : ''} />{audioReady ? '音频已启动' : '音频待机'}<span>{program.qubits.length} QUBITS</span></span>
+                    <div className="runtime-status">
+                        {audioReady ? <><i className="on" />音频已启动</> : <button type="button" onClick={() => { void arm(); }}>启用音频</button>}
+                        <span>{program.qubits.length} QUBITS</span>
+                    </div>
                 </div>
                 <div className={`wb-content wb-content--${tab}`}>
                     <div className="qubit-strip">
-                        {program.qubits.map((qubit, i) => <button key={qubit.id} aria-pressed={active.id === qubit.id} onClick={() => setSelected(qubit.id)}>
-                            q{i}<span>{(output.marginalProbabilities[i] * 100).toFixed(0)}%</span>
+                        {program.qubits.map((qubit, i) => <button key={qubit.id} aria-label={`快速选择量子比特 q${i}`} aria-pressed={active.id === qubit.id} onClick={() => {
+                            setSelected(qubit.id);
+                            blochGrid.current?.children[i]?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+                        }}>
+                            q{i}<span title="当前球面态 P(1)">{(controls.marginalProbabilities[i] * 100).toFixed(0)}%</span>
                         </button>)}
-                        <button title="添加量子位" aria-label="添加量子位" disabled={program.qubits.length >= 6} onClick={() => dispatch(addQubit())}><FontAwesomeIcon icon={faPlus} /></button>
+                        <button title="添加量子比特" aria-label="添加量子比特" disabled={program.qubits.length >= 6} onClick={() => dispatch(addQubit())}><FontAwesomeIcon icon={faPlus} /></button>
                     </div>
                     {tab === 'qubits' && <div className="qubits-view">
                         <section className="preparation">
-                            <header><h2>球面控制 · q{index}</h2><button title="删除量子位" aria-label="删除量子位" disabled={program.qubits.length === 1} onClick={() => {
-                                if (program.gates.some(g => g.target === active.id || g.control === active.id) && !window.confirm('删除量子位及其关联门，是否继续？')) return;
+                            <header><h2>量子比特 · q{index}</h2><button title="删除量子比特" aria-label="删除量子比特" disabled={program.qubits.length === 1} onClick={() => {
+                                if (program.gates.some(g => g.target === active.id || g.control === active.id) && !window.confirm('删除量子比特及其关联门，是否继续？')) return;
                                 dispatch(removeQubit(active.id));
                             }}><FontAwesomeIcon icon={faTrash} /></button></header>
                             {(['theta', 'phi'] as const).map((axis, i) => <label className={`angle angle-${i}`} key={axis}>
@@ -262,12 +326,12 @@ export default function Workbench() {
                                     disabled={measuring || vector.radius < 0.00000001} value={stateAngles[axis] * 180 / Math.PI} onChange={event => setStateAngle(axis, Number(event.target.value) * Math.PI / 180)} />
                                 <output>{vector.radius < 0.00000001 ? '—' : `${(stateAngles[axis] * 180 / Math.PI).toFixed(0)}°`}</output>
                             </label>)}
-                            <h2>参数连线</h2>{patchRows(true)}
-                            <aside className="state-readout"><h2>联合概率</h2><div className="probability-list">
+                            <aside className="state-readout"><h2>{measuring ? `${measurementPhase}目标联合概率` : '联合概率'}</h2><div className="probability-list">
                                 {output.probabilities.map((probability, i) => probability > 0.000001 && <div key={i}>
                                     <code>|{i.toString(2).padStart(program.qubits.length, '0')}⟩</code><meter min="0" max="1" value={probability} /><span>{(probability * 100).toFixed(1)}%</span>
                                 </div>)}
                             </div>{program.qubits.length > 1 && <span className="basis-order">q{program.qubits.length - 1} … q0</span>}</aside>
+                            <h2>参数映射</h2>{patchRows(true)}
                             <details className="preparation-details"><summary>初始态</summary>
                                 {(['theta', 'phi'] as const).map((axis, i) => <label className={`angle angle-${i}`} key={axis}>
                                     <span>{['θ', 'φ'][i]}</span><input aria-label={`q${index} 初始 ${axis}`} type="range" min={axis === 'theta' ? 0 : -180} max="180" step="1"
@@ -277,23 +341,37 @@ export default function Workbench() {
                                 </label>)}
                             </details>
                         </section>
-                        <section className="state-view">
-                            <header><h2>q{index}</h2><div className="state-tools"><span>{measuring ? `${measurementPhase}中` : quantum.measurement ? '测量态' : '电路输出'}</span>
-                                <button aria-label="复位旋转" title="复位旋转" disabled={measuring}
-                                    onClick={() => dispatch(setQubitRotation({ id: active.id, rotation: quantum.measurement
-                                        ? quantum.measuredRotations[active.id] || identityRotation : identityRotation }))}><FontAwesomeIcon icon={faRotateLeft} /></button></div></header>
-                            <BlochView key={active.id} vector={vector} rotation={displayRotations[index]} disabled={measuring} label={`q${index}`}
-                                onRotate={(delta: Rotation) => dispatch(rotateQubit({ id: active.id, delta }))} />
-                            <div className="vector-values">{(['x', 'y', 'z', 'radius'] as const).map(axis =>
-                                <span key={axis}><b>{axis === 'radius' ? 'r' : axis}</b>{vector[axis].toFixed(3)}</span>)}</div>
+                        <section className="state-view" aria-label="量子比特状态">
+                            <header><h2>布洛赫球</h2><div className="state-tools"><span>{measuring ? `${measurementPhase}中` : quantum.measurement ? '测量态' : '电路输出'}</span></div></header>
+                            <div className="bloch-grid" ref={blochGrid}>
+                                {program.qubits.map((qubit, qubitIndex) => {
+                                    const qubitVector = displayVectors[qubitIndex];
+                                    const selectedQubit = active.id === qubit.id;
+                                    return <article className={`bloch-overview-item ${selectedQubit ? 'selected' : ''}`} key={qubit.id}>
+                                        <header>
+                                            <button className="bloch-qubit-select" aria-label={`选择量子比特 q${qubitIndex}`} aria-pressed={selectedQubit}
+                                                onClick={() => setSelected(qubit.id)}>q{qubitIndex}</button>
+                                            <button aria-label={`复位旋转 q${qubitIndex}`} title={`复位旋转 q${qubitIndex}`} disabled={measuring}
+                                                onClick={() => dispatch(setQubitRotation({ id: qubit.id, rotation: quantum.measurement
+                                                    ? quantum.measuredRotations[qubit.id] || identityRotation : identityRotation }))}>
+                                                <FontAwesomeIcon icon={faRotateLeft} />
+                                            </button>
+                                        </header>
+                                        <BlochView vector={qubitVector} rotation={displayRotations[qubitIndex]} disabled={measuring} label={`q${qubitIndex}`}
+                                            onRotate={(delta: Rotation) => dispatch(rotateQubit({ id: qubit.id, delta }))} />
+                                        <div className="vector-values">{(['x', 'y', 'z', 'radius'] as const).map(axis =>
+                                            <span key={axis}><b>{axis === 'radius' ? 'r' : axis}</b>{qubitVector[axis].toFixed(3)}</span>)}</div>
+                                    </article>;
+                                })}
+                            </div>
                         </section>
                     </div>}
                     {tab === 'circuit' && <section className="circuit-view">
                         <header><h2>电路编排</h2><span>{program.gates.length} / 128</span></header>
                         <div className="gate-tools">
                             <label>量子门<select aria-label="量子门" value={gate} onChange={event => setGate(event.target.value as QuantumGate)}>{quantumGateNames.map(item => <option key={item}>{item}</option>)}</select></label>
-                            <label>目标<select aria-label="目标量子位" value={active.id} onChange={event => setSelected(event.target.value)}>{program.qubits.map((qubit, i) => <option key={qubit.id} value={qubit.id}>q{i}</option>)}</select></label>
-                            {controlled && <label>{gate === 'SWAP' ? '交换位' : '控制'}<select aria-label={gate === 'SWAP' ? '交换量子位' : '控制量子位'} value={controlId} onChange={event => setControl(event.target.value)}>{program.qubits.filter(q => q.id !== active.id).map(qubit => <option key={qubit.id} value={qubit.id}>q{program.qubits.indexOf(qubit)}</option>)}</select></label>}
+                            <label>目标<select aria-label="目标量子比特" value={active.id} onChange={event => setSelected(event.target.value)}>{program.qubits.map((qubit, i) => <option key={qubit.id} value={qubit.id}>q{i}</option>)}</select></label>
+                            {controlled && <label>{gate === 'SWAP' ? '交换位' : '控制'}<select aria-label={gate === 'SWAP' ? '交换量子比特' : '控制量子比特'} value={controlId} onChange={event => setControl(event.target.value)}>{program.qubits.filter(q => q.id !== active.id).map(qubit => <option key={qubit.id} value={qubit.id}>q{program.qubits.indexOf(qubit)}</option>)}</select></label>}
                             {rotating && <label>角度 °<input aria-label="量子门角度" type="number" value={angle} onChange={event => setAngle(Number(event.target.value))} /></label>}
                             <button aria-label="添加量子门" title="添加量子门" disabled={program.gates.length >= 128 || (controlled && !controlId) || !Number.isFinite(angle)}
                                 onClick={() => dispatch(addGate({ gate, target: active.id, ...(controlled ? { control: controlId } : {}), ...(rotating ? { angle: angle * Math.PI / 180 } : {}) }))}><FontAwesomeIcon icon={faPlus} /> 添加</button>
@@ -325,7 +403,7 @@ export default function Workbench() {
                             <button aria-label={`删除门 ${i + 1}`} title="删除门" onClick={() => dispatch(removeGate(operation.id))}><FontAwesomeIcon icon={faTrash} /></button>
                         </li>)}</ol>
                     </section>}
-                    {tab === 'patch' && <section className="patch-view"><header><h2>声音参数连线</h2><span>A → B</span></header>{patchRows(false)}</section>}
+                    {tab === 'patch' && <section className="patch-view"><header><h2>声音参数映射</h2><span>A → B</span></header>{patchRows(false)}</section>}
                     {tab === 'sound' && <section className="sound-view"><header><h2>{synthLabels[synthesis.synth]}</h2></header>
                         {synthesis.synth === 'granular' && <label className="sample-select">采样<select aria-label="采样" value={synthesis.sample} onChange={event => dispatch(setSample(Number(event.target.value)))}>
                             {synthesis.samples.map((url, i) => <option key={url} value={i}>{sampleName(url)}</option>)}</select></label>}

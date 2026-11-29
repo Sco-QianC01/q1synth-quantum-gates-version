@@ -80,7 +80,7 @@ async function main() {
         await cc(21, 32);
         assert.match(await row('q0 θ').innerText(), /CC 21/);
         assert.equal(await learn('q0 θ').getAttribute('aria-pressed'), 'false');
-        await tab('量子位');
+        await tab('量子比特');
         assert.equal((await vector()).z, 1, 'Learning applied the captured controller value');
         await cc(21, 127, 1);
         assert.equal((await vector()).z, 1, 'Wrong MIDI channel changed the qubit');
@@ -94,7 +94,7 @@ async function main() {
         await learn('q0 φ').click();
         await cc(22, 64);
         await cc(22, 64);
-        await tab('量子位');
+        await tab('量子比特');
         checks.phiCenter = await vector();
         assert.ok(checks.phiCenter.x > 0.99 && Math.abs(checks.phiCenter.y) < 0.01);
         await cc(22, 127);
@@ -217,12 +217,12 @@ async function main() {
             await page.screenshot({ path: path.join(directory, `midi-${width}.png`) });
         }
         await page.setViewportSize({ width: 1440, height: 1000 });
-        await page.getByLabel('添加量子位', { exact: true }).click();
+        await page.getByLabel('添加量子比特', { exact: true }).click();
         await page.locator('.qubit-strip button').filter({ hasText: /^q1/ }).click();
         await learn('q1 θ').click();
         await cc(23, 127, 3, 'other-midi');
-        await tab('量子位');
-        await page.getByLabel('删除量子位', { exact: true }).click();
+        await tab('量子比特');
+        await page.getByLabel('删除量子比特', { exact: true }).click();
         await tab('MIDI');
         assert.equal(await page.getByRole('rowheader', { name: 'q1 θ', exact: true }).count(), 0);
         await page.getByLabel('保存工程', { exact: true }).click();

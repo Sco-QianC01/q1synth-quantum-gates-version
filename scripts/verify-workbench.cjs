@@ -85,14 +85,14 @@ async function main() {
             await page.screenshot({ path: path.join(directory, `desktop-${width}.png`) });
         }
         await page.setViewportSize({ width: 1440, height: 1000 });
-        const sphereBefore = await page.getByRole('group', { name: /布洛赫向量/ }).getAttribute('aria-label');
+        const sphereBefore = await page.locator('.bloch-stage').first().getAttribute('aria-label');
         const box = await page.locator('.bloch-stage').boundingBox();
         await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
         await page.mouse.down();
         await page.mouse.move(box.x + box.width * 0.6, box.y + box.height * 0.65, { steps: 6 });
         await page.mouse.up();
         await page.waitForFunction(before => document.querySelector('.bloch-stage').getAttribute('aria-label') !== before, sphereBefore);
-        assert.notEqual(await page.getByRole('group', { name: /布洛赫向量/ }).getAttribute('aria-label'), sphereBefore);
+        assert.notEqual(await page.locator('.bloch-stage').first().getAttribute('aria-label'), sphereBefore);
         await page.locator('h1').click();
         await page.keyboard.down('z');
         await page.keyboard.down('x');
@@ -128,11 +128,11 @@ async function main() {
         checks.panicPeak = await peak();
         assert.ok(checks.panicPeak < 0.001, 'Panic did not silence release tails');
         await page.getByRole('button', { name: 'FM', exact: true }).click();
-        await page.getByRole('button', { name: '电路', exact: true }).click();
+        await page.getByRole('button', { name: '量子电路', exact: true }).click();
         await page.getByRole('button', { name: 'Bell', exact: true }).click();
         await page.screenshot({ path: path.join(directory, 'circuit.png') });
-        await page.getByRole('button', { name: '量子位', exact: true }).click();
-        const sphere = page.getByRole('group', { name: /布洛赫向量/ });
+        await page.getByRole('button', { name: '量子比特', exact: true }).click();
+        const sphere = page.locator('.bloch-stage').first();
         assert.match(await sphere.getAttribute('aria-label'), /r 0\.000/);
         checks.bell = await page.locator('.probability-list').innerText();
         assert.ok(checks.bell.includes('|00⟩') && checks.bell.includes('|11⟩'));
@@ -145,9 +145,9 @@ async function main() {
         assert.match(await sphere.getAttribute('aria-label'), /r 1\.000/);
         await page.getByLabel('恢复电路输出').click();
         assert.match(await sphere.getAttribute('aria-label'), /r 0\.000/);
-        for (let i = 0; i < 4; i++) await page.getByLabel('添加量子位', { exact: true }).click();
-        assert.ok(await page.getByLabel('添加量子位', { exact: true }).isDisabled());
-        await page.getByRole('button', { name: '连线', exact: true }).click();
+        for (let i = 0; i < 4; i++) await page.getByLabel('添加量子比特', { exact: true }).click();
+        assert.ok(await page.getByLabel('添加量子比特', { exact: true }).isDisabled());
+        await page.getByRole('button', { name: '映射', exact: true }).click();
         const source = page.getByLabel('音符来源', { exact: true });
         const option = await source.locator('option').allTextContents();
         assert.ok(option.includes('q5 · P(1)'));
@@ -162,7 +162,7 @@ async function main() {
         await page.getByRole('button', { name: '经典视图', exact: true }).click();
         await page.getByRole('button', { name: '多量子工作台', exact: true }).click();
         assert.equal(await page.getByLabel('工程名称').inputValue(), '未保存的修改');
-        assert.ok(await page.getByLabel('添加量子位', { exact: true }).isDisabled());
+        assert.ok(await page.getByLabel('添加量子比特', { exact: true }).isDisabled());
         await page.locator('input[type=file]').setInputFiles({
             name: 'invalid.json', mimeType: 'application/json', buffer: Buffer.from('{"version":99}'),
         });
@@ -176,10 +176,10 @@ async function main() {
         await page.getByRole('button', { name: '经典视图', exact: true }).waitFor();
         await font();
         assert.equal(await page.getByLabel('工程名称').inputValue(), '浏览器验收');
-        assert.ok(await page.getByLabel('添加量子位', { exact: true }).isDisabled());
+        assert.ok(await page.getByLabel('添加量子比特', { exact: true }).isDisabled());
         await page.getByRole('button', { name: '声音', exact: true }).click();
         await page.screenshot({ path: path.join(directory, 'sound.png') });
-        await page.getByRole('button', { name: '量子位', exact: true }).click();
+        await page.getByRole('button', { name: '量子比特', exact: true }).click();
         for (const width of [390, 320]) {
             await page.setViewportSize({ width, height: 844 });
             assert.ok(await page.getByRole('button', { name: '经典视图', exact: true }).isVisible());
@@ -187,13 +187,15 @@ async function main() {
             assert.equal(checks[`overflow${width}`], false);
             const piano = await page.locator('.piano').boundingBox();
             assert.ok(piano.y >= 0 && piano.y + piano.height <= 844, 'Keyboard must remain visible on mobile');
-            const canvas = await page.locator('canvas').evaluate(element => {
+            const canvases = await page.locator('.bloch-stage canvas').evaluateAll(elements => elements.map(element => {
                 const gl = element.getContext('webgl2') || element.getContext('webgl');
+                if (!gl) return 0;
                 const pixels = new Uint8Array(element.width * element.height * 4);
                 gl.readPixels(0, 0, element.width, element.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
                 return pixels.filter((value, i) => i % 4 === 3 && value > 0).length;
-            });
-            assert.ok(canvas > 100, 'Mobile Bloch sphere is blank');
+            }));
+            assert.equal(canvases.length, 6, 'All six qubit spheres must remain mounted');
+            assert.ok(canvases.every(pixels => pixels > 100), 'Every mobile Bloch sphere must render');
             await page.screenshot({ path: path.join(directory, `mobile-${width}.png`), fullPage: true });
         }
         await page.addInitScript(() => {
@@ -224,6 +226,50 @@ async function main() {
         checks.virtualMidiPanicPeak = await peak();
         assert.ok(checks.virtualMidiPanicPeak < 0.001);
         checks.midiTransport = 'simulated MIDIAccess; physical hardware not tested';
+        const presets = page.getByRole('button', { name: '预设', exact: true });
+        await presets.click();
+        const panel = await page.getByRole('region', { name: '预设库' }).boundingBox();
+        assert.ok(panel.x >= 0 && panel.x + panel.width <= 320, 'Preset panel overflows a narrow viewport');
+        await page.screenshot({ path: path.join(directory, 'preset-mobile.png') });
+        await presets.click();
+        await page.setViewportSize({ width: 1440, height: 1000 });
+        await page.route('https://tonejs.github.io/**', route => route.abort());
+        checks.factoryPresets = [];
+        for (const [name, engine, qubits] of [['玻璃脉冲', 'FM', 1], ['双星合鸣', '减法', 2], ['冷雾颗粒', '颗粒', 3]]) {
+            await presets.click();
+            if (engine === 'FM') await page.screenshot({ path: path.join(directory, 'preset-desktop.png') });
+            const sample = engine === '颗粒' ? page.waitForResponse(response =>
+                response.url().endsWith('/samples/IBM_Refrigerators.wav') && response.ok()) : null;
+            await page.getByLabel('载入' + name, { exact: true }).click();
+            if (sample) await (await sample).finished();
+            assert.equal(await page.getByLabel('工程名称').inputValue(), name);
+            assert.equal(await page.getByRole('button', { name: engine, exact: true }).getAttribute('aria-pressed'), 'true');
+            assert.equal(await page.locator('.bloch-stage').count(), qubits);
+            await page.locator('h1').click();
+            await page.keyboard.down('z');
+            let value = await peak();
+            if (sample && value < 0.001) value = await peak();
+            assert.ok(value > 0.001, name + ' is silent');
+            await page.keyboard.up('z');
+            await page.getByLabel('全部停音', { exact: true }).click();
+            await page.getByRole('button', { name: '测量 Z', exact: true }).click();
+            const measurementPeak = await peak();
+            assert.ok(measurementPeak > 0.001, name + ' does not voice standalone measurements');
+            await page.getByLabel('取消测量', { exact: true }).click();
+            await page.getByLabel('全部停音', { exact: true }).click();
+            checks.factoryPresets.push({ name, qubits, peak: value, measurementPeak });
+            if (engine === 'FM') {
+                await presets.click();
+                await page.getByRole('button', { name: '存入当前', exact: true }).click();
+                await presets.click();
+            }
+        }
+        await page.reload();
+        await presets.click();
+        assert.match(await page.getByLabel('自订槽位').innerText(), /玻璃脉冲/);
+        await page.getByRole('button', { name: '载入槽位', exact: true }).click();
+        assert.equal(await page.getByLabel('工程名称').inputValue(), '玻璃脉冲');
+        checks.presetRestoredAfterReload = true;
         assert.deepEqual(errors, []);
         checks.errors = errors;
         fs.writeFileSync(path.join(directory, 'checks.json'), JSON.stringify(checks, null, 2));

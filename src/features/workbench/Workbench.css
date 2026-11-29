@@ -22,6 +22,17 @@
 .wb-header h1 span { color: var(--muted); font-size: 12px; margin-left: 12px; }
 .project-tools { margin-left: auto; display: flex; gap: 6px; align-items: center; }
 .project-tools input:not([type="file"]) { width: 190px; }
+.preset-tool { position: relative; }
+.preset-tool > button { border-color: var(--line); }
+.preset-panel { position: absolute; top: calc(100% + 6px); right: 0; z-index: 10; width: min(300px, calc(100vw - 36px)); max-height: 65dvh; overflow-y: auto; padding: 12px; border: 1px solid var(--line); border-radius: 4px; background: #292929; box-shadow: 0 8px 24px #15151596; }
+.preset-panel h2 { margin: 0 0 8px; }
+.preset-panel .factory-preset { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 6px; text-align: left; background: #3b3b3b; margin-bottom: 5px; }
+.factory-preset span, .preset-slot { color: var(--muted); font-size: 11px; }
+.preset-slot { display: grid; gap: 5px; padding-top: 8px; }
+.preset-slot select { width: 100%; min-width: 0; }
+.preset-actions { display: flex; gap: 4px; margin-top: 7px; }
+.preset-actions button { flex: 1; padding-inline: 5px; }
+.preset-actions button:first-child { background: #4e514c; }
 .save-dot { width: 5px; height: 5px; background: var(--coral); border-radius: 50%; margin: 0 4px; flex-shrink: 0; }
 .save-dot.saved { background: var(--teal); }
 .legacy-link { color: var(--muted) !important; }
@@ -38,6 +49,7 @@
 .runtime-status span { margin-left: 20px; }
 .runtime-status i { width: 5px; height: 5px; border-radius: 50%; background: #747a7f; }
 .runtime-status i.on { background: var(--teal); }
+.runtime-status > button { padding-inline: 8px; border-color: var(--line); }
 .wb-content { min-height: 0; flex: 1; overflow-y: auto; padding: 14px 24px 18px; }
 .wb-content--qubits { display: flex; flex-direction: column; }
 .qubit-strip { display: flex; flex-shrink: 0; gap: 6px; margin-bottom: 14px; flex-wrap: wrap; }
@@ -55,9 +67,21 @@
 .angle-1 > span { color: #d78dbc; }.angle-2 > span { color: var(--teal); }
 .angle output { min-width: 43px; text-align: right; font-size: 11px; }
 .state-view { min-width: 0; min-height: 0; position: relative; padding: 6px 20px 0; display: flex; flex-direction: column; background: #3b3b3b; }
-.state-view header { flex-shrink: 0; margin-bottom: 0 !important; }
+.state-view > header { flex-shrink: 0; margin-bottom: 0 !important; }
 .state-tools { display: flex; align-items: center; gap: 12px; font-size: 11px; }
 .state-tools button { color: var(--muted); }
+.bloch-grid { flex: 1; min-width: 0; min-height: 0; width: 100%; max-width: 1200px; align-self: center; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); grid-auto-rows: minmax(230px, 1fr); gap: 10px; overflow: auto; padding: 8px 2px 12px; }
+.bloch-overview-item { min-width: 0; display: flex; flex-direction: column; border: 1px solid #555; border-radius: 3px; background: #373737; padding: 4px 8px 2px; }
+.bloch-overview-item.selected { border-color: #66a99b; }
+.bloch-overview-item > header { min-height: 28px !important; display: flex; align-items: center; justify-content: space-between; }
+.bloch-overview-item > header button { min-height: 28px; min-width: 34px; padding: 4px 7px; }
+.bloch-overview-item > header button:last-child { color: var(--muted); }
+.bloch-overview-item .bloch-qubit-select { font-weight: 600; }
+.bloch-overview-item .bloch-qubit-select[aria-pressed="true"] { color: var(--teal); background: transparent; border-color: transparent; }
+.bloch-overview-item .bloch-stage { position: relative; flex: 1; min-height: 150px; height: 100%; width: 100%; touch-action: none; cursor: grab; }
+.bloch-overview-item:only-child .bloch-stage { height: min(55vh, 480px); flex: none; }
+.bloch-overview-item .vector-values { display: grid; flex-shrink: 0; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 10px; padding: 5px 2px 7px; font-size: 10px; }
+.bloch-overview-item .vector-values span { justify-content: space-between; gap: 4px; }
 .bloch-stage { position: relative; flex: 1; min-height: 120px; width: 100%; touch-action: none; cursor: grab; }
 .bloch-stage[data-dragging="true"] { cursor: grabbing; }
 .bloch-stage[aria-disabled="true"] { cursor: progress; }
@@ -158,7 +182,7 @@
 .measure-controls progress::-webkit-progress-bar { background: #303030; }.measure-controls progress::-webkit-progress-value { background: var(--teal); }
 .wb-footer { display: flex; flex-shrink: 0; justify-content: space-between; gap: 12px; padding: 7px 24px; border-top: 1px solid #585858; background: #343434; font-size: 10px; color: var(--muted); }
 @media (min-width: 1600px) { .qubits-view { grid-template-columns: 340px minmax(300px,1fr); } }
-@media (max-width: 1150px) { .qubits-view { grid-template-columns: 270px 1fr; }.route-row { gap: 12px; grid-template-columns: 90px 100px minmax(120px,1fr) minmax(120px,1fr); }.master-volume { width: 120px; }.performance-toolbar { flex-wrap: wrap; }.wb-header { gap: 10px; }.wb-header h1 span { display: none; }.performance-envelopes { gap: 16px; }.performance-envelopes .envelope { gap: 8px; }.performance-envelopes .envelope + .envelope { padding-left: 16px; }.performance-envelopes .envelope label { display: flex; gap: 2px; }.performance-envelopes .envelope output { font-size: 10px; } }
+@media (max-width: 1150px) { .qubits-view { grid-template-columns: 270px 1fr; }.bloch-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(210px, 1fr); }.route-row { gap: 12px; grid-template-columns: 90px 100px minmax(120px,1fr) minmax(120px,1fr); }.master-volume { width: 120px; }.performance-toolbar { flex-wrap: wrap; }.wb-header { gap: 10px; }.wb-header h1 span { display: none; }.performance-envelopes { gap: 16px; }.performance-envelopes .envelope { gap: 8px; }.performance-envelopes .envelope + .envelope { padding-left: 16px; }.performance-envelopes .envelope label { display: flex; gap: 2px; }.performance-envelopes .envelope output { font-size: 10px; } }
 @media (min-width: 801px) and (max-height: 850px) {
     .performance { padding-top: 8px; padding-bottom: 8px; }
     .performance-toolbar { margin-bottom: 8px; }
@@ -174,7 +198,7 @@
     .wb-toolbar, .wb-content, .performance { padding-left: 16px; padding-right: 16px; }
     .wb-header { padding: 12px 16px; flex-wrap: wrap; }
     .project-tools { order: 3; width: 100%; margin: 0; }
-    .project-tools input:not([type="file"]) { flex: 1; width: 80px; }
+    .project-tools input:not([type="file"]) { flex: 1; min-width: 0; width: 80px; }
     .legacy-link { margin-left: auto; }
     .engine-tabs button { min-width: 60px; }.runtime-status span { display: none; }
     .wb-content--qubits { display: block; }
@@ -182,7 +206,7 @@
     .preparation { grid-row: 2; padding: 12px 0 0; overflow: visible; }
     .preparation .compact, .preparation > h2 { display: none; }
     .state-view { grid-row: 1; padding: 4px 12px 0; }
-    .bloch-stage { flex: none; min-height: 0; height: 240px; }
+    .bloch-overview-item .bloch-stage { flex: none; min-height: 0; height: 190px; }
     .vector-values { gap: 18px; padding: 8px 0 12px; }
     .route-row { grid-template-columns: 1fr 100px; gap: 10px; }
     .route-row .endpoint { grid-column: 1/-1; }
@@ -211,7 +235,12 @@
     .qubit-strip { margin-bottom: 8px; gap: 4px; }
     .qubit-strip { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 3px; }
     .qubit-strip button { flex-shrink: 0; min-width: 58px; gap: 6px; }
-    .bloch-stage { height: 185px; }
+    .wb-content--qubits { scroll-padding-top: 50px; }
+    .wb-content--qubits .qubit-strip { position: sticky; top: 0; z-index: 2; background: var(--surface); }
+    .bloch-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(190px, auto); gap: 7px; }
+    .bloch-overview-item { padding-left: 5px; padding-right: 5px; }
+    .bloch-overview-item .bloch-stage { height: 175px; }
+    .bloch-overview-item:only-child .bloch-stage { height: 175px; }
     .state-view > header { min-height: 26px; }
     .vector-values { padding: 8px 0; gap: 12px; font-size: 10px; }
     .performance { padding: 10px 16px; }
@@ -230,3 +259,4 @@
     .measure-controls { grid-template-columns: minmax(0,1fr) 110px 30px; gap: 5px; }
     .wb-footer { padding: 7px 16px; }
 }
+@media (max-width: 360px) { .bloch-grid { grid-template-columns: minmax(0, 1fr); } }

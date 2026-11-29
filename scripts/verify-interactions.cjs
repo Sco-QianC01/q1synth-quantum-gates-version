@@ -182,7 +182,7 @@ async function main() {
         assert.equal(await page.getByLabel('速率来源', { exact: true }).count(), 1);
         await page.getByRole('button', { name: 'FM', exact: true }).click();
         assert.equal(await page.getByLabel('调制来源', { exact: true }).count(), 1);
-        await page.getByRole('button', { name: '连线', exact: true }).click();
+        await page.getByRole('button', { name: '映射', exact: true }).click();
         await range('增益范围 A', 0);
         await range('增益范围 B', 0);
         await range('声像范围 A', 0.1);
@@ -203,7 +203,7 @@ async function main() {
         await page.reload();
         await page.locator('.bloch-stage').waitFor();
         await font();
-        await page.getByRole('button', { name: '连线', exact: true }).click();
+        await page.getByRole('button', { name: '映射', exact: true }).click();
         assert.equal(await page.getByLabel('增益范围 A', { exact: true }).inputValue(), '0', 'Muted gain is lost after reload');
         assert.equal(await page.getByLabel('声像范围 A', { exact: true }).inputValue(), '0.1');
         checks.commonParametersPersisted = true;
@@ -211,8 +211,8 @@ async function main() {
         await range('增益范围 B', 1);
         await range('声像范围 A', 0.5);
         await range('声像范围 B', 0.5);
-        await page.getByRole('button', { name: '量子位', exact: true }).click();
-        await page.getByLabel('复位旋转', { exact: true }).click();
+        await page.getByRole('button', { name: '量子比特', exact: true }).click();
+        await page.getByLabel('复位旋转 q0', { exact: true }).click();
         await range('q0 theta', 120);
         assert.ok((await vector()).z < -0.49);
         await page.getByLabel('测后归零', { exact: true }).uncheck();
@@ -233,7 +233,7 @@ async function main() {
         await page.keyboard.press('ArrowUp');
         assert.ok(Math.abs((await vector()).z) > 0.98, 'First edit jumps back to preparation');
         await page.getByLabel('恢复电路输出', { exact: true }).click();
-        await page.getByLabel('复位旋转', { exact: true }).click();
+        await page.getByLabel('复位旋转 q0', { exact: true }).click();
         await range('q0 theta', 180);
         await page.getByLabel('测后归零', { exact: true }).check();
         await page.getByLabel('测量过渡秒数').fill('0.5');
@@ -261,9 +261,9 @@ async function main() {
         assert.deepEqual(await vector(), cancelled, 'Cancelled animation is still writing');
         await page.getByLabel('测量过渡秒数').fill('0.3');
         await page.getByRole('button', { name: '测量 Z', exact: true }).click();
-        await page.getByRole('button', { name: '电路', exact: true }).click();
+        await page.getByRole('button', { name: '量子电路', exact: true }).click();
         await idle();
-        await page.getByRole('button', { name: '量子位', exact: true }).click();
+        await page.getByRole('button', { name: '量子比特', exact: true }).click();
         assert.equal((await vector()).z, 1, 'Measurement does not finish outside qubit view');
         await page.getByLabel('恢复电路输出', { exact: true }).click();
         await page.getByLabel('测量过渡秒数').fill('2');
@@ -354,26 +354,57 @@ async function main() {
         await fallback.locator('.bloch-stage').focus();
         await fallback.keyboard.press('ArrowUp');
         await fallback.keyboard.press('ArrowLeft');
-        await fallback.getByRole('button', { name: '电路', exact: true }).click();
+        await fallback.getByRole('button', { name: '量子电路', exact: true }).click();
         checks.webglFallback = true;
         await fallback.close();
 
-        for (let i = 0; i < 5; i++) await page.getByLabel('添加量子位', { exact: true }).click();
+        for (let i = 0; i < 5; i++) await page.getByLabel('添加量子比特', { exact: true }).click();
+        assert.equal(await page.locator('.bloch-overview-item').count(), 6);
+        assert.equal(await page.locator('.bloch-stage').count(), 6);
+        const q0Stage = page.locator('.bloch-stage').nth(0);
+        const q1Stage = page.locator('.bloch-stage').nth(1);
+        const q0Before = await q0Stage.getAttribute('data-rotation');
+        const q1Before = await q1Stage.getAttribute('data-rotation');
+        const q1Box = await q1Stage.boundingBox();
+        await page.mouse.move(q1Box.x + q1Box.width / 2, q1Box.y + q1Box.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(q1Box.x + q1Box.width * 0.62, q1Box.y + q1Box.height * 0.65, { steps: 8 });
+        await page.mouse.up();
+        await page.waitForFunction(before => document.querySelectorAll('.bloch-stage')[1].getAttribute('data-rotation') !== before, q1Before);
+        assert.equal(await q0Stage.getAttribute('data-rotation'), q0Before, 'Dragging q1 must not rotate q0');
+        checks.independentSphereDrag = true;
         for (const [width, height] of [[1440, 1000], [1366, 768], [1920, 1080], [390, 844], [320, 844]]) {
             await page.setViewportSize({ width, height });
             const piano = await page.locator('.piano').boundingBox();
             const sphere = await page.locator('.state-view').boundingBox();
             const performance = await page.locator('.performance').boundingBox();
             assert.ok(piano.y + piano.height <= height, 'Keyboard clipped');
-            assert.ok(sphere.y + sphere.height <= performance.y + 1, 'Sphere/readout clipped by performance');
+            if (width > 800) assert.ok(sphere.y + sphere.height <= performance.y + 1, 'Sphere area overlaps the performance panel');
+            else {
+                await page.locator('.wb-content').evaluate(element => { element.scrollTop = 0; });
+                const shortcut = page.getByLabel('快速选择量子比特 q5', { exact: true });
+                await shortcut.click();
+                assert.equal(await shortcut.getAttribute('aria-pressed'), 'true');
+                checks[`lastSphere${width}`] = await page.evaluate(() => {
+                    const content = document.querySelector('.wb-content').getBoundingClientRect();
+                    const strip = document.querySelector('.qubit-strip').getBoundingClientRect();
+                    const sphere = document.querySelectorAll('.bloch-stage')[5].getBoundingClientRect();
+                    const piano = document.querySelector('.piano').getBoundingClientRect();
+                    return strip.top >= content.top && sphere.top >= strip.bottom &&
+                        sphere.bottom <= content.bottom && piano.bottom <= innerHeight;
+                });
+                assert.equal(checks[`lastSphere${width}`], true, 'Selecting q5 must keep its sphere, shortcuts and keyboard visible');
+            }
             assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
-            const pixels = await page.locator('canvas').evaluate(canvas => {
+            const pixels = await page.locator('.bloch-stage canvas').evaluateAll(canvases => canvases.map(canvas => {
                 const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
-                const pixels = new Uint8Array(canvas.width * canvas.height * 4);
-                gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
-                return pixels.filter((value, i) => i % 4 === 3 && value > 0).length;
-            });
-            assert.ok(pixels > 100);
+                if (!gl) return 0;
+                const data = new Uint8Array(canvas.width * canvas.height * 4);
+                gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, data);
+                return data.filter((value, i) => i % 4 === 3 && value > 0).length;
+            }));
+            assert.equal(pixels.length, 6, 'Six mounted spheres are required');
+            assert.ok(pixels.every(value => value > 100), 'Each Bloch sphere must render');
             await page.screenshot({ path: path.join(directory, `layout-${width}.png`) });
         }
         checks.midiTransport = 'Simulated raw MIDI messages into real Web Audio; physical device not tested';

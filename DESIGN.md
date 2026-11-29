@@ -30,8 +30,10 @@ provide concise labels, values, errors and state indicators.
 - Keep MIDI mappings in a compact table beside the existing performance area.
   Each target has a learn/cancel control and a separate remove command.
   Show channel, controller and incoming value; keep CC64 for sustain.
-- Six-qubit output comes from one state vector. Bloch vector length remains
-  visible for mixed local states.
+- Six-qubit output comes from one joint state vector. Show every qubit's
+  reduced-state Bloch sphere together; dragging a sphere rotates only its
+  qubit while joint probabilities continue to reflect the shared circuit.
+  Keep the vector length visible for mixed local states.
 - Source selectors route reduced-state coordinates and probabilities to two
   parameter endpoints. Show the current mapped value beside each route.
 - The compact parameter area follows the selected sound engine. Keep pitch,
