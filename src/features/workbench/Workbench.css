@@ -78,6 +78,7 @@
 .bloch-overview-item.selected { border-color: #66a99b; }
 .bloch-overview-item > header { min-height: 28px !important; display: flex; align-items: center; justify-content: space-between; }
 .bloch-overview-item > header button { min-height: 28px; min-width: 34px; padding: 4px 7px; }
+.qubits-view :is(.bloch-overview-item > header button, .bloch-stage) { position: relative; z-index: 3; }
 .bloch-overview-item > header button:last-child { color: var(--muted); }
 .bloch-overview-item .bloch-qubit-select { font-weight: 600; }
 .bloch-overview-item .bloch-qubit-select[aria-pressed="true"] { color: var(--teal); background: transparent; border-color: transparent; }
@@ -342,7 +343,7 @@
     .engine-tabs button { min-width: 60px; }.runtime-status span { display: none; }
     .wb-content--qubits { display: block; }
     .qubits-view { grid-template-columns: 1fr; min-height: 0; }
-    .performance-side { grid-row: 2; padding: 12px 0 0; overflow: visible; }
+    .performance-side { grid-row: 2; padding: 12px 20px 0 0; overflow: visible; }
     .qubits-view .bloch-grid { grid-auto-rows: minmax(252px, auto); }
     .state-view { grid-row: 1; padding: 4px 12px 0; }
     .bloch-overview-item .bloch-stage { flex: none; min-height: 0; height: 190px; }
