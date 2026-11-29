@@ -17,6 +17,26 @@ test('mixed local states map to midpoint axes and retain radius zero', () => {
     expect(values.r).toBe(4);
 });
 
+test('a Bell-state rotation can modulate a voice without changing local measurement probabilities', () => {
+    const rotated: QuantumProgram = {
+        ...program,
+        qubits: [{ ...program.qubits[0], rotation: [0, Math.SQRT1_2, 0, Math.SQRT1_2] }, program.qubits[1]],
+    };
+    const output = runCircuit(rotated);
+    const route = { param: 'amp', qubit: 'a', component: 'gesture' as const };
+    expect(output.blochVectors[0].radius).toBeCloseTo(0);
+    expect(output.marginalProbabilities[0]).toBeCloseTo(0.5);
+    expect(sourceValue(route, program, runCircuit(program))).toBe(0);
+    expect(sourceValue(route, rotated, output)).toBeCloseTo(0.5);
+    expect(sourceValue({ ...route, qubit: 'b' }, rotated, output)).toBe(0);
+
+    const synthesis = reducer(undefined, { type: 'init' });
+    const to = output.blochVectors.map(() => ({ x: 0, y: 0, z: 1, radius: 1 }));
+    expect(formatQuantumParams(synthesis, [route], rotated, output).amp).toBe(0.88);
+    expect(formatQuantumParams(synthesis, [route], rotated, output,
+        { from: output.blochVectors, to, progress: 0.5 }).amp).toBe(0.88);
+});
+
 test.each(['fm', 'subtractive'] as const)('%s measurement follows the classic exponential frequency glide', synth => {
     const synthesis = reducer(reducer(undefined, { type: 'init' }), setSynth(synth));
     const routes = [{ param: 'n', qubit: 'a', component: 'z' as const }];

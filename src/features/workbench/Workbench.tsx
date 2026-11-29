@@ -36,7 +36,8 @@ const tabs = [
 const synthLabels: Record<SynthType, string> = { fm: 'FM', sampler: '采样器', granular: '颗粒', wavetable: '波表', subtractive: '减法' };
 const keyLabels = ['Z', 'S', 'X', 'D', 'C', 'V', 'G', 'B', 'H', 'N', 'J', 'M', 'Q', '2', 'W', '3', 'E', 'R', '5', 'T', '6', 'Y', '7', 'U', ''];
 const noteNames = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
-const labelComponent = (component: Component) => component === 'p1' ? 'P(1)' : component === 'radius' ? 'r' : component;
+const componentLabels: Record<Component, string> = { x: 'x', y: 'y', z: 'z', p1: 'P(1)', radius: 'r', gesture: '拖动' };
+const labelComponent = (component: Component) => componentLabels[component];
 type PatchSource = Pick<Route, 'qubit' | 'component'>;
 type DragItem = { kind: 'new'; gate: QuantumGate } | { kind: 'gate'; operation: QuantumOperation } | { kind: 'patch'; source: PatchSource };
 type DropTarget = { kind: 'circuit'; target: string; before?: string; cell: string; edge: 'left' | 'right' }
@@ -337,7 +338,8 @@ export default function Workbench() {
         type="range" min="0" max="1" step="0.001" value={param.values[endpoint]}
         aria-label={`${param.type}${suffix}`} onChange={event => dispatch(setParam({ id: param.id, valuesI: endpoint, value: Number(event.target.value) }))} />;
     const params = [...synthesis.params.xParams, ...synthesis.params.yParams, ...synthesis.params.zParams];
-    const primaryParamIds = ['n', ...synthesisParams[synthesis.synth].slice(0, 2).map(param => param.id), 'pan', 'reverb'];
+    const primaryParamIds = ['n', ...synthesisParams[synthesis.synth].slice(0, 2).map(param => param.id),
+        'pan', 'reverb', ...routes.filter(route => route.component === 'gesture').map(route => route.param)];
     const patchRows = (compact: boolean, selectedOnly = false, jacks = false, group?: Param[]) => {
         const visible = params.filter(param => (!compact || primaryParamIds.includes(param.id)) &&
             (!group || group.some(item => item.id === param.id)) &&
@@ -621,6 +623,7 @@ export default function Workbench() {
                                             return <button type="button" key={component} className="patch-port"
                                                 data-component={component} data-connected={linked} aria-pressed={armed}
                                                 aria-label={`从 q${i} ${labelComponent(component)} 连接`}
+                                                title={component === 'gesture' ? '旋转角度，0° 到 180°' : undefined}
                                                 onPointerDown={event => drag.start(event, { kind: 'patch', source: { qubit: qubit.id, component } })}
                                                 onClick={() => setPatchSource(armed ? null : { qubit: qubit.id, component })}>
                                                 {labelComponent(component)}</button>;

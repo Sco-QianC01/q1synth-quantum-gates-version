@@ -75,6 +75,18 @@ async function main() {
     }, value);
     const pianoOn = async () => { await page.locator('h1').click(); await page.keyboard.down('q'); };
     const pianoOff = () => page.keyboard.up('q');
+    const dragSphere = async index => {
+        const stage = page.locator('.bloch-stage').nth(index);
+        await stage.scrollIntoViewIfNeeded();
+        const before = await stage.getAttribute('data-rotation');
+        const box = await stage.boundingBox();
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(box.x + box.width * 0.84, box.y + box.height * 0.73, { steps: 10 });
+        await page.mouse.up();
+        await page.waitForFunction(({ index, before }) =>
+            document.querySelectorAll('.bloch-stage')[index].getAttribute('data-rotation') !== before, { index, before });
+    };
     const openPreset = async name => {
         await button('预设').click();
         await field('载入' + name).click();
@@ -216,12 +228,12 @@ async function main() {
             checks.presets.push({ name, played, measurement });
         }
         checks.granular = [];
-        for (const [name, sample] of [
-            ['冷雾颗粒', 'IBM_Refrigerators.wav'],
-            ['细雾颗粒', 'IBM_Refrigerators.wav'],
-            ['深湾冷雾', 'IBM_Refrigerators.wav'],
-            ['弦雾漂移', 'Soft_String.wav'],
-            ['碎冰回声', 'IBM_Refrigerators.wav'],
+        for (const [name, sample, params] of [
+            ['冷雾颗粒', 'IBM_Refrigerators.wav', ['locut', 'reverb', 'amp']],
+            ['细雾颗粒', 'IBM_Refrigerators.wav', ['locut', 'reverb', 'amp']],
+            ['深湾冷雾', 'IBM_Refrigerators.wav', ['hicut', 'amp']],
+            ['弦雾漂移', 'Soft_String.wav', ['hicut', 'amp']],
+            ['碎冰回声', 'IBM_Refrigerators.wav', ['locut', 'reverb', 'amp']],
         ]) {
             await openPreset(name);
             await wave.waitFor();
@@ -236,6 +248,20 @@ async function main() {
             assert.ok(peak > 0.003 && peak < 0.96, name + ' held-note level is outside headroom: ' + peak);
             const centroid = await spectralCentroid();
             assert.ok(Number.isFinite(centroid) && centroid > 50, name + ' has no measurable spectrum');
+            await button('映射').click();
+            const output = param => page.locator(`[data-patch-param="${param}"] .route-name output`);
+            const drag = [];
+            for (const [index, param] of params.entries()) {
+                const row = page.locator(`[data-patch-param="${param}"]`);
+                assert.equal(await row.locator('select').inputValue(), `q${index}:gesture`);
+                const before = await Promise.all(params.map(item => output(item).textContent()));
+                await dragSphere(index);
+                const after = await Promise.all(params.map(item => output(item).textContent()));
+                assert.notEqual(after[index], before[index], `${name} q${index} did not change ${param}`);
+                assert.deepEqual(after.filter((_, i) => i !== index), before.filter((_, i) => i !== index));
+                drag.push({ param, before: Number(before[index]), after: Number(after[index]) });
+            }
+            assert.equal(await page.locator('.piano-key.held').count(), 1);
             await button('全部停音').click();
             await page.waitForTimeout(120);
             assert.ok(await readPeak() < 0.001, name + ' kept sounding after all notes off');
@@ -245,11 +271,36 @@ async function main() {
             assert.ok(measurement > 0.003, name + ' did not voice measurement: ' + measurement);
             await field('取消测量').click();
             await button('全部停音').click();
-            checks.granular.push({ name, sample, peak, centroid, measurement });
+            checks.granular.push({ name, sample, peak, centroid, measurement, drag });
         }
         assert.ok(checks.granular[2].centroid < checks.granular[1].centroid,
             'The deep and fine granular spectra are out of order: ' +
             checks.granular.map(({ name, centroid }) => name + ' ' + Math.round(centroid) + ' Hz').join(', '));
+        await openPreset('冷雾颗粒');
+        await wave.waitFor();
+        await field('混响来源').selectOption('');
+        await setRange('混响范围 A', '0');
+        await setRange('增益范围 A', '0');
+        await setRange('增益范围 B', '1');
+        await button('量子比特').click();
+        await button('持续音').click();
+        await pianoOn();
+        await pianoOff();
+        const q2 = page.locator('.bloch-stage').nth(2);
+        const stateBefore = await q2.getAttribute('aria-label');
+        const silent = await readPeak();
+        await dragSphere(2);
+        const sounding = await readPeak();
+        assert.equal(await q2.getAttribute('aria-label'), stateBefore, 'Gesture changed the maximally mixed local Bloch vector');
+        assert.equal(await page.locator('.piano-key.held').count(), 1);
+        await button('复位旋转 q2').click();
+        await page.waitForTimeout(150);
+        const reset = await readPeak();
+        assert.ok(silent < 0.001 && sounding > 0.005 && reset < 0.001,
+            `Dragging the mixed-state sphere should control held audio: ${silent} → ${sounding} → ${reset}`);
+        checks.granularDragAudio = { silent, sounding, reset };
+        await button('全部停音').click();
+
         await openPreset('弦雾漂移');
         await wave.waitFor();
         await setRange('循环起点', '0.32');
@@ -259,6 +310,7 @@ async function main() {
         assert.equal(await field('工程名称').inputValue(), '弦雾循环验收');
         assert.equal(await field('循环起点').inputValue(), '0.32');
         assert.equal(await field('速率来源').inputValue(), 'q0:p1');
+        assert.equal(await field('增益来源').inputValue(), 'q1:gesture');
         assert.equal(await picker.locator('option:checked').innerText(), 'Soft_String.wav');
         await pianoOn();
         await page.waitForTimeout(630);

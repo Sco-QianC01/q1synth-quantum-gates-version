@@ -6,7 +6,7 @@ import { removeQubit, replaceProgram } from '../quantum/quantumSlice';
 import { validateQuantumProgram } from '../quantum/model';
 import { usesSampleBuffer } from '../synthesis/params';
 
-export const components = ['x', 'y', 'z', 'p1', 'radius'] as const;
+export const components = ['x', 'y', 'z', 'p1', 'radius', 'gesture'] as const;
 export type Component = typeof components[number];
 export interface Route { param: string; qubit: string; component: Component }
 export type Routes = Route[];
@@ -44,6 +44,11 @@ type QuantumControls = Pick<QuantumResult, 'blochVectors' | 'marginalProbabiliti
 export function sourceValue(route: Route, program: QuantumProgram, result: QuantumControls) {
     const index = program.qubits.findIndex(qubit => qubit.id === route.qubit);
     if (index < 0) return 0;
+    if (route.component === 'gesture') {
+        // Read the applied rotation directly so even a maximally mixed qubit can modulate a voice.
+        const [x, y, z, w] = program.qubits[index].rotation || [0, 0, 0, 1];
+        return 2 * Math.atan2(Math.hypot(x, y, z), Math.abs(w)) / Math.PI;
+    }
     if (route.component === 'p1') return result.marginalProbabilities[index];
     const value = result.blochVectors[index][route.component];
     return route.component === 'radius' ? value : (value + 1) / 2;
