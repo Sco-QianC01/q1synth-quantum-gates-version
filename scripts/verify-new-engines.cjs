@@ -276,12 +276,15 @@ async function main() {
         assert.ok(checks.granular[2].centroid < checks.granular[1].centroid,
             'The deep and fine granular spectra are out of order: ' +
             checks.granular.map(({ name, centroid }) => name + ' ' + Math.round(centroid) + ' Hz').join(', '));
+        // Use a fresh audio graph to exclude the previous presets' tails from the silence measurement.
+        await page.reload();
         await openPreset('冷雾颗粒');
         await wave.waitFor();
         await field('混响来源').selectOption('');
         await setRange('混响范围 A', '0');
         await setRange('增益范围 A', '0');
         await setRange('增益范围 B', '1');
+        await button('启用音频').click();
         await button('量子比特').click();
         await button('持续音').click();
         await pianoOn();
