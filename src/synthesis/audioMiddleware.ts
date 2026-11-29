@@ -60,7 +60,8 @@ export const audioMiddleware: Middleware<{}, AudioState> = ({ getState, dispatch
         } else if (action.type === setSynth.type && before !== state) {
             sound.setType(state.synth, mapped());
             if (state.synth === 'granular' && state.samples[state.sample]) sound.setBuffer(state.samples[state.sample]);
-        } else if (action.type === setSample.type && before !== state && state.samples[state.sample]) {
+        } else if (action.type === setSample.type && state.samples[state.sample] &&
+            (before !== state || (state.sampleError && action.payload === state.sample))) {
             sound.setBuffer(state.samples[state.sample]);
         } else if (action.type === loadState.type && before !== state) {
             sound.stopMeasurement();

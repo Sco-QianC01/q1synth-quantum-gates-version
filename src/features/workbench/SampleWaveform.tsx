@@ -10,12 +10,13 @@ interface Props {
     end: number;
     mapped: Record<Edge, boolean>;
     onChange: (edge: Edge, value: number) => void;
+    onRetry: () => void;
 }
 
 const width = 768;
 const height = 136;
 
-export default function SampleWaveform({ source, failed, begin, end, mapped, onChange }: Props) {
+export default function SampleWaveform({ source, failed, begin, end, mapped, onChange, onRetry }: Props) {
     const [sample, setSample] = useState<WaveformData | null>(null);
     const canvas = useRef<HTMLCanvasElement>(null);
     const plot = useRef<HTMLDivElement>(null);
@@ -75,8 +76,11 @@ export default function SampleWaveform({ source, failed, begin, end, mapped, onC
                         onChange={event => update(edge, Number(event.target.value))} />
                 </label>)}
             </div>
-        </> : <p className="sample-wave-placeholder" role={failed ? 'alert' : 'status'}>
-            {failed ? '采样载入失败，请选择其他采样' : '正在载入采样…'}
-        </p>}
+        </> : <div className="sample-wave-placeholder">
+            {failed ? <>
+                <p role="alert">采样载入失败，请选择其他采样</p>
+                <button type="button" className="retry-sample" onClick={onRetry}>重试采样</button>
+            </> : <p role="status">正在载入采样…</p>}
+        </div>}
     </div>;
 }

@@ -196,7 +196,8 @@
 .sample-wave-controls label { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 5px; font-size: 12px; }
 .sample-wave-controls input { grid-column: 1 / -1; }
 .sample-wave-controls input:disabled { opacity: .45; cursor: default; }
-.sample-wave-placeholder { display: grid; place-items: center; min-height: 100px; color: var(--muted); }
+.sample-wave-placeholder { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px; min-height: 100px; color: var(--muted); }
+.workbench .retry-sample { border-color: var(--line); }
 @media (max-width: 480px) {
     .sound-section { padding-inline: 10px; }
     .sound-section .sample-select { font-size: 11px; }

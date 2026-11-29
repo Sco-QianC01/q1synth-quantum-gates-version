@@ -628,7 +628,8 @@ export default function Workbench() {
                                     begin: routes.some(route => route.param === 'begin'),
                                     end: routes.some(route => route.param === 'end'),
                                 }}
-                                onChange={(id, value) => dispatch(setParam({ id, valuesI: 0, value }))} />}
+                                onChange={(id, value) => dispatch(setParam({ id, valuesI: 0, value }))}
+                                onRetry={() => dispatch(setSample(synthesis.sample))} />}
                             {patchRows(false, false, false, synthesisParams[synthesis.synth])}
                         </section>
                         <div className="sound-envelopes">{envelope('envParams', '振幅包络')}{synthesis.synth === 'fm' && envelope('modEnvParams', '调制包络')}</div>

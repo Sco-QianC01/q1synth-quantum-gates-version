@@ -37,7 +37,9 @@ async function main() {
         page.on('dialog', dialog => dialog.accept());
         await page.route('https://tonejs.github.io/**', route => route.abort());
         const fixture = testWave();
-        await page.route('**/samples/waveform-check.wav', route => route.fulfill({ body: fixture, contentType: 'audio/wav' }));
+        let fixtureRequests = 0;
+        await page.route('**/samples/waveform-check.wav', route => ++fixtureRequests === 1
+            ? route.abort() : route.fulfill({ body: fixture, contentType: 'audio/wav' }));
         await page.addInitScript(() => {
             const connect = AudioNode.prototype.connect;
             window.__meters = [];
@@ -99,7 +101,12 @@ async function main() {
         await page.locator('input[type=file]').setInputFiles({
             name: 'waveform.q1synth.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(snapshot)),
         });
+        await button('重试采样').waitFor();
+        const failedSelection = await page.getByLabel('采样', { exact: true }).inputValue();
+        await button('重试采样').click();
         await page.getByText('4.00 s', { exact: true }).last().waitFor();
+        assert.equal(await page.getByLabel('采样', { exact: true }).inputValue(), failedSelection);
+        assert.equal(fixtureRequests, 2);
         await moveHandle('end', 0.28);
         assert.equal(await end.inputValue(), '0.28');
         await moveHandle('begin', 0.9);
@@ -142,7 +149,7 @@ async function main() {
             await page.screenshot({ path: path.join(directory, 'granular-' + width + '.png') });
         }
         assert.deepEqual(errors, []);
-        const report = { visiblePixels, sampleLoadRecovery: true, audible, silent, restoredRegion: [0.62, 0.91],
+        const report = { visiblePixels, sampleLoadRecovery: true, retrySameSample: true, audible, silent, restoredRegion: [0.62, 0.91],
             mapping: true, narrowWidths: [390, 320], errors };
         fs.writeFileSync(path.join(directory, 'waveform-checks.json'), JSON.stringify(report, null, 2));
         console.log(JSON.stringify(report, null, 2));
