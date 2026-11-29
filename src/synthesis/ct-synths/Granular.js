@@ -1,9 +1,9 @@
-import { GrainPlayer, context, Signal, Clock, Transport, now } from "tone";
+import { context, Signal, Clock, Transport, now } from "tone";
 import BaseSynth from "./BaseSynth";
+import GrainStream from "./GrainStream";
 import { beatsToSeconds } from "./utils/tone";
 
 // TODO: presets
-// TODO: strange behaviour from grain size, seems to affect playback position
 class Granular extends BaseSynth {    
     #q = 48
     #n = 60
@@ -19,12 +19,7 @@ class Granular extends BaseSynth {
     }
 
     #initGraph(buffer) {
-        // don't initialise values - causes bugs
-        this.synth = new GrainPlayer({
-            loop: true, 
-            url: buffer, 
-        })
-        this.synth.connect(this.envelope)
+        this.synth = new GrainStream(buffer, this.envelope)
         this.envelope.set({attack: 0.1, decay: 0, sustain: 1, release: 0.1})
         this.rateRamp = new Signal(this.synth.playbackRate, 'number')
         this.pitchRamp = new Signal(0, 'number')
@@ -92,7 +87,7 @@ class Granular extends BaseSynth {
         const snapLength = (60/bpm.value/this.#q) * value
         const snap = this.#bufferLength/snapLength
         this.rateRamp.value = snap
-        this.synth.playbackRate = snap
+        this.synth.set({playbackRate: snap})
     }
 
     set begin(value) {
@@ -104,11 +99,11 @@ class Granular extends BaseSynth {
 
     set rate(value) { 
         this.rateRamp.value = value
-        this.synth.playbackRate = value
+        this.synth.set({playbackRate: value})
     }
     set size(value) { 
         const size = beatsToSeconds(value)
-        this.synth.grainSize = size
+        this.synth.set({grainSize: size})
         this.sizeRamp.setValueAtTime(size, this.time)
     }
     set direction(value) { this.synth.set({reverse: value < 0})}

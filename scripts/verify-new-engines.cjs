@@ -35,7 +35,10 @@ async function main() {
         const start = AudioBufferSourceNode.prototype.start;
         AudioBufferSourceNode.prototype.start = function (time, offset, ...rest) {
             if (window.__grains && this.loop && this.buffer?.duration > 1) {
-                window.__grains.push({ time, offset, pitch: scheduledValues.get(this.playbackRate) ?? this.playbackRate.value });
+                window.__grains.push({
+                    time, offset, loop: this.loopEnd - this.loopStart,
+                    pitch: scheduledValues.get(this.playbackRate) ?? this.playbackRate.value,
+                });
             }
             return start.call(this, time, offset, ...rest);
         };
@@ -352,10 +355,27 @@ async function main() {
         const stateBeforeDirection = await page.locator('.bloch-stage').first().getAttribute('aria-label');
         for (const [name, x, y, pitchSign] of [['left', -0.21, 0, -1], ['right', 0.21, 0, 1], ['up', 0, -0.24, 0], ['down', 0, 0.24, 0]]) {
             await button('复位旋转 q0').click();
+            if (name === 'up') {
+                await page.evaluate(() => { window.__grains = []; });
+                await page.waitForTimeout(480);
+            }
             await dragSphere(0, x, y);
             assert.equal(await page.locator('.piano-key.held').count(), 1);
             assert.equal(await page.locator('.bloch-stage').first().getAttribute('aria-label'), stateBeforeDirection);
             const values = await readMotion();
+            if (name === 'up') {
+                await page.waitForTimeout(350);
+                const grains = await page.evaluate(() => { const grains = window.__grains; window.__grains = null; return grains; });
+                assert.ok(grains.length > 5);
+                const jumps = grains.slice(1).map(({ time, offset, loop }, i) => {
+                    const previous = grains[i];
+                    const error = offset - previous.offset - baseline.audio.scan * (time - previous.time);
+                    return Math.abs(error - Math.round(error / loop) * loop);
+                });
+                checks.granularScanError = Math.max(...jumps);
+                assert.ok(checks.granularScanError < 0.035,
+                    'Changing grain size jumped the sample cursor: ' + checks.granularScanError + ' seconds');
+            }
             const audio = await grainStats();
             const peak = await readPeak();
             assert.ok(peak > 0.005 && peak < 0.96, name + ' held audio peak ' + peak);

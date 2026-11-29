@@ -34,20 +34,22 @@ jest.mock('tone', () => {
             this.Q = new Signal(Q)
         }
     }
-    class GrainPlayer extends Node {
-        playbackRate = 1
-        grainSize = 0.1
-        detune = 0
-        set = jest.fn(options => Object.assign(this, options))
-        start = jest.fn()
-        stop = jest.fn()
+    class ToneAudioBuffer extends Node {
+        constructor(buffer) { super(); this.duration = buffer.length / 48000 }
     }
     class Clock extends Node {
-        constructor(callback) { super(); this.callback = callback }
+        constructor(callback) {
+            super()
+            this.callback = typeof callback === 'function' ? callback : callback.callback
+            this.frequency = new Signal()
+        }
         start = jest.fn(() => this)
+        stop = jest.fn(() => this)
+        on = jest.fn(() => this)
     }
     return {
-        Signal, Gain, Panner, AmplitudeEnvelope, Filter, GrainPlayer, Clock,
+        Signal, Gain, Panner, AmplitudeEnvelope, Filter, ToneAudioBuffer, Clock,
+        ToneBufferSource: class extends Node {},
         Distortion: class extends Node {},
         BitCrusher: class extends Node {},
         context: { sampleRate: 48000 },
@@ -104,7 +106,7 @@ test('setter fallback respects subclass envelopes', () => {
     expect(synth.envelopes).toEqual([{ attack: 0.7 }, { attack: 0.7 }])
 })
 
-test('granular live region and overlap controls reach GrainPlayer and preserve zero overlap', () => {
+test('granular live region and overlap controls reach the grain stream and preserve zero overlap', () => {
     const synth = new Granular({ length: 480000 })
     synth.on({ n: 60, begin: 0.1, end: 1, overlap: 0.25 }, 1)
     synth.mutate({ _begin: 0.2, _end: 0.7, _overlap: 0, _r: 0.8 }, 2, 0.5)
@@ -113,7 +115,7 @@ test('granular live region and overlap controls reach GrainPlayer and preserve z
     expect(synth.synth.overlap).toBe(0)
     expect(synth.envelope.release).toBe(0.8)
     synth.off(3)
-    expect(synth.synth.stop.mock.calls[0][0]).toBeCloseTo(3.85)
+    expect(synth.synth.clock.stop.mock.calls[0][0]).toBeCloseTo(3.85)
     expect(doAtTime.mock.calls[0][1]).toBeCloseTo(3.85)
 })
 
@@ -133,10 +135,10 @@ test('stopping before a scheduled granular attack mutes it and disposes its cloc
     expect(synth.gain.gain.cancelScheduledValues).toHaveBeenCalledWith(1)
     expect(synth.gain.gain.setValueAtTime).toHaveBeenCalledWith(0, 1)
     expect(synth.envelope.triggerRelease).toHaveBeenCalledWith(1.05)
-    expect(synth.synth.stop.mock.calls[0][0]).toBeCloseTo(1.2)
+    expect(synth.synth.clock.stop.mock.calls[0][0]).toBeCloseTo(1.2)
     doAtTime.mock.calls[0][0]()
     expect(synth.clock.dispose).toHaveBeenCalledTimes(1)
-    expect(synth.synth.dispose).toHaveBeenCalledTimes(1)
+    expect(synth.synth.clock.dispose).toHaveBeenCalledTimes(1)
 })
 
 test('stopping before a scheduled oscillator attack mutes it and schedules a finite release', () => {
@@ -154,7 +156,7 @@ test('granular off without an explicit time still schedules a finite stop', () =
     const synth = new Granular({ length: 480000 })
     synth.on({ n: 60 }, 1)
     synth.off()
-    expect(synth.synth.stop.mock.calls[0][0]).toBeCloseTo(1.15)
+    expect(synth.synth.clock.stop.mock.calls[0][0]).toBeCloseTo(1.15)
 })
 
 test('hard stop cancels pending gain automation and bypasses long release', () => {
