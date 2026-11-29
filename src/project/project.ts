@@ -1,4 +1,4 @@
-import reducer, { SynthesisState, setSynth } from '../synthesis/synthesisSlice';
+import reducer, { SynthesisState, setSynth, synthTypes } from '../synthesis/synthesisSlice';
 import { components, Routes } from '../patching/patchingSlice';
 import { QuantumProgram } from '../quantum/model';
 import { runCircuit } from '../quantum/engine';
@@ -33,7 +33,7 @@ export function decodeProject(text: string): Project {
     const data = JSON.parse(text);
     if (!data || data.version !== 1 || typeof data.name !== 'string' || data.name.length > 80 ||
         !data.program || !Array.isArray(data.program.gates) || data.program.gates.length > 128 ||
-        !data.synthesis || !['fm', 'granular', 'subtractive'].includes(data.synthesis.synth)) {
+        !data.synthesis || !synthTypes.includes(data.synthesis.synth)) {
         throw new Error('工程格式不受支持');
     }
     try { runCircuit(data.program); } catch { throw new Error('量子电路数据无效'); }
@@ -63,8 +63,8 @@ export function decodeProject(text: string): Project {
         });
     });
     if (Array.from(movable.keys()).some(id => !seenParams.has(id))) throw new Error('参数数据缺失');
-    const ids = new Set(['fm', 'granular', 'subtractive'].flatMap(synth =>
-        Object.values(reducer(undefined, setSynth(synth as SynthesisState['synth'])).params).flat().map(param => param.id)));
+    const ids = new Set(synthTypes.flatMap(synth =>
+        Object.values(reducer(undefined, setSynth(synth)).params).flat().map(param => param.id)));
     if (!Array.isArray(data.routes) || data.routes.length > ids.size) throw new Error('参数连线无效');
     const seen = new Set();
     data.routes.forEach((route: any) => {

@@ -1,0 +1,216 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { chromium } = require(process.argv[2] || 'playwright');
+
+async function main() {
+    const directory = path.resolve(__dirname, '../.deployment/new-engines');
+    fs.mkdirSync(directory, { recursive: true });
+    const browser = await chromium.launch({
+        executablePath: process.argv[3], headless: true, args: ['--enable-unsafe-swiftshader'],
+    });
+    const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('dialog', dialog => dialog.accept());
+    await page.route('https://tonejs.github.io/**', route => route.abort());
+    await page.addInitScript(() => {
+        const connect = AudioNode.prototype.connect;
+        window.__meters = [];
+        AudioNode.prototype.connect = function (destination, ...args) {
+            if (!(destination instanceof AudioDestinationNode)) return connect.call(this, destination, ...args);
+            const meter = this.context.createAnalyser();
+            meter.fftSize = 4096;
+            connect.call(this, meter);
+            connect.call(meter, destination, ...args);
+            window.__meters.push(meter);
+            return destination;
+        };
+    });
+    const readPeak = () => page.evaluate(async () => {
+        let peak = 0;
+        for (let frame = 0; frame < 5; frame++) {
+            await new Promise(resolve => setTimeout(resolve, 45));
+            for (const meter of window.__meters.filter(node => node.context.state === 'running')) {
+                const samples = new Float32Array(meter.fftSize);
+                meter.getFloatTimeDomainData(samples);
+                for (const sample of samples) peak = Math.max(peak, Math.abs(sample));
+            }
+        }
+        return peak;
+    });
+    const secondHarmonic = () => page.evaluate(() => {
+        const meter = window.__meters.find(node => node.context.state === 'running');
+        const db = new Float32Array(meter.frequencyBinCount);
+        meter.getFloatFrequencyData(db);
+        const dbAt = frequency => {
+            const bin = Math.round(frequency * meter.fftSize / meter.context.sampleRate);
+            return Math.max(...db.slice(bin - 2, bin + 3));
+        };
+        return dbAt(2 * 261.626) - dbAt(261.626);
+    });
+    const button = name => page.getByRole('button', { name, exact: true });
+    const field = name => page.getByLabel(name, { exact: true });
+    const setRange = (name, value) => field(name).evaluate((input, value) => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+    }, value);
+    const pianoOn = async () => { await page.locator('h1').click(); await page.keyboard.down('q'); };
+    const pianoOff = () => page.keyboard.up('q');
+    const openPreset = async name => {
+        await button('预设').click();
+        await field('载入' + name).click();
+        await button('声音').click();
+    };
+    const writeSlot = async (slot, name) => {
+        await field('工程名称').fill(name);
+        await button('预设').click();
+        await page.getByLabel('自订槽位').selectOption(slot);
+        await button('存入当前').click();
+    };
+    const readSlot = async slot => {
+        await page.reload();
+        await button('预设').click();
+        await page.getByLabel('自订槽位').selectOption(slot);
+        await button('载入槽位').click();
+        await button('声音').click();
+    };
+
+    try {
+        const checks = {};
+        await page.goto(process.env.Q1SYNTH_URL || 'http://127.0.0.1:3190/');
+        await openPreset('磁带切片');
+        const picker = field('采样');
+        const mode = field('采样触发方式');
+        const wave = page.getByRole('img', { name: '采样波形' });
+        await wave.waitFor();
+        assert.equal(await picker.locator('option:checked').innerText(), 'IBM_Refrigerators.wav');
+        await page.screenshot({ path: path.join(directory, 'sampler.png') });
+        await setRange('播放起点', '0.04');
+        await setRange('播放终点', '0.10');
+        await setRange('混响范围 A', '0');
+        await button('启用音频').click();
+        await pianoOn();
+        checks.singleShot = await readPeak();
+        assert.ok(checks.singleShot > 0.005, 'Sampler did not play the actual WAV');
+        await page.waitForTimeout(900);
+        checks.singleShotEnd = await readPeak();
+        assert.ok(checks.singleShotEnd < 0.001, 'One-shot sampler kept playing');
+        await pianoOff();
+        await mode.selectOption('1');
+        await pianoOn();
+        await page.keyboard.down('w');
+        await page.waitForTimeout(900);
+        assert.equal(await page.locator('.piano-key.held').count(), 2);
+        checks.loop = await readPeak();
+        assert.ok(checks.loop > 0.005, 'Looping sampler is silent');
+        await page.keyboard.up('w');
+        await pianoOff();
+        await button('全部停音').click();
+        await page.waitForTimeout(130);
+        checks.panic = await readPeak();
+        assert.ok(checks.panic < 0.001, 'Sampler kept playing after panic');
+        await button('测量 Z').click();
+        checks.measurement = await readPeak();
+        assert.ok(checks.measurement > 0.003, 'Sampler measurement did not voice');
+        await field('取消测量').click();
+        await writeSlot('2', '采样循环验收');
+        await readSlot('2');
+        await wave.waitFor();
+        assert.equal(await field('工程名称').inputValue(), '采样循环验收');
+        assert.equal(await mode.inputValue(), '1');
+        assert.equal(await field('循环起点').inputValue(), '0.04');
+        assert.equal(await field('循环终点').inputValue(), '0.1');
+        assert.equal(await picker.locator('option:checked').innerText(), 'IBM_Refrigerators.wav');
+        await pianoOn();
+        checks.samplerReopened = await readPeak();
+        assert.ok(checks.samplerReopened > 0.005, 'Saved sampler could not play');
+        await pianoOff();
+        await button('全部停音').click();
+
+        await openPreset('绒面弦波');
+        const trace = page.getByRole('img', { name: '波表周期' });
+        await trace.waitFor();
+        await page.screenshot({ path: path.join(directory, 'wavetable.png') });
+        const table = field('波表选择');
+        const scan = field('波表扫描位置');
+        const scanRoute = field('波表位置来源');
+        await scanRoute.selectOption('');
+        await table.selectOption('0');
+        await setRange('波表扫描位置', '0');
+        await setRange('截止频率范围 A', '1');
+        await setRange('混响范围 A', '0');
+        await pianoOn();
+        await page.waitForTimeout(420);
+        checks.wavetablePeak = await readPeak();
+        assert.ok(checks.wavetablePeak > 0.01, 'Wavetable did not render audio');
+        checks.sineSecondHarmonicDb = await secondHarmonic();
+        await setRange('波表扫描位置', '0.67');
+        await page.waitForTimeout(350);
+        checks.sawSecondHarmonicDb = await secondHarmonic();
+        assert.ok(checks.sineSecondHarmonicDb < -25, 'Sine frame already has a second harmonic');
+        assert.ok(checks.sawSecondHarmonicDb - checks.sineSecondHarmonicDb > 14 &&
+            checks.sawSecondHarmonicDb > -18, 'Wavetable scan did not modify the live spectrum');
+        assert.equal(await page.locator('.piano-key.held').count(), 1);
+        await page.keyboard.down('w');
+        assert.equal(await page.locator('.piano-key.held').count(), 2);
+        await page.keyboard.up('w');
+        await pianoOff();
+        await button('全部停音').click();
+        await table.selectOption('1');
+        await scanRoute.selectOption('q0:z');
+        assert.equal(await scan.isDisabled(), true);
+        assert.equal(await scan.inputValue(), '0.55');
+        await writeSlot('3', '波表映射验收');
+        await readSlot('3');
+        assert.equal(await field('工程名称').inputValue(), '波表映射验收');
+        assert.equal(await table.inputValue(), '1');
+        assert.equal(await scanRoute.inputValue(), 'q0:z');
+        assert.equal(await scan.inputValue(), '0.55');
+        await pianoOn();
+        await page.waitForTimeout(220);
+        checks.wavetableReopened = await readPeak();
+        assert.ok(checks.wavetableReopened > 0.005, 'Saved wavetable could not play');
+        await pianoOff();
+        await button('全部停音').click();
+
+        checks.presets = [];
+        for (const [name, engine] of [
+            ['玻璃钟', '采样器'], ['柔弦循环', '采样器'],
+            ['钟影泛音', '波表'], ['慢雾垫', '波表'], ['脉冲低音', '波表'],
+            ['a demo', 'FM'], ['ct drone pads', '波表'], ['CT glass synth', 'FM'], ['ct resonant combs', '采样器'],
+        ]) {
+            await openPreset(name);
+            assert.equal(await button(engine).getAttribute('aria-pressed'), 'true');
+            if (engine === '采样器') await wave.waitFor();
+            await pianoOn();
+            if (name === '慢雾垫' || name === 'ct drone pads') await page.waitForTimeout(390);
+            const played = await readPeak();
+            assert.ok(played > 0.003 && played < 0.99, name + ' did not play within headroom: ' + played);
+            await pianoOff();
+            await button('全部停音').click();
+            await button('测量 Z').click();
+            if (name === '慢雾垫' || name === 'ct drone pads') await page.waitForTimeout(330);
+            const measurement = await readPeak();
+            assert.ok(measurement > 0.003, name + ' did not voice measurement: ' + measurement);
+            await field('取消测量').click();
+            await button('全部停音').click();
+            checks.presets.push({ name, played, measurement });
+        }
+        await openPreset('绒面弦波');
+        for (const width of [390, 320]) {
+            await page.setViewportSize({ width, height: 844 });
+            const toolbar = await page.locator('.engine-tabs').boundingBox();
+            assert.ok(toolbar.x >= 0 && toolbar.x + toolbar.width <= width);
+            assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+            await page.screenshot({ path: path.join(directory, 'wavetable-' + width + '.png') });
+        }
+        assert.deepEqual(errors, []);
+        fs.writeFileSync(path.join(directory, 'checks.json'), JSON.stringify({ ...checks, errors }, null, 2));
+        console.log(JSON.stringify({ ...checks, errors }, null, 2));
+    } catch (error) {
+        await page.screenshot({ path: path.join(directory, 'failure.png') }).catch(() => {});
+        throw error;
+    } finally { await browser.close(); }
+}
+main().catch(error => { console.error(error); process.exitCode = 1; });

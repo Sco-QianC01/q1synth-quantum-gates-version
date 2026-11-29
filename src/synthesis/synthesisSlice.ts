@@ -1,10 +1,10 @@
 import { createAction, createSlice, nanoid, PayloadAction } from '@reduxjs/toolkit';
 import type { AppThunk, RootState } from '../app/store';
-import { synthesisParams, genericParams, effectParams } from './params';
+import { bundledSample, synthesisParams, genericParams, effectParams, usesSampleBuffer } from './params';
 
 // These should remain in sync
-export type SynthType = 'fm' | 'granular' | 'subtractive'
-export const synthTypes = ['fm', 'granular', 'subtractive']
+export const synthTypes = ['fm', 'sampler', 'granular', 'wavetable', 'subtractive'] as const
+export type SynthType = typeof synthTypes[number]
 
 export type GateName = 'X' | 'Y' | 'Z' | 'Rx' | 'Ry' | 'Rz' | 'H' | 'T' | 'S'
 export const gateNames: GateName[] = ['X', 'Y', 'Z', 'Rx', 'Ry', 'Rz', 'H', 'T', 'S']
@@ -101,6 +101,11 @@ export const synthesisSlice = createSlice({
                 state.params[group] = state.params[group].filter(param => !previousIds.includes(param.id));
             }
             state.params.yParams.push(...synthesisParams[action.payload]);
+            if (action.payload === 'sampler' && state.sample === 0 && !usesSampleBuffer(state.synth)) {
+                const bundledUrl = typeof window === 'undefined' ? bundledSample : new URL(bundledSample, window.location.origin).href;
+                if (!state.samples.includes(bundledUrl)) state.samples.push(bundledUrl);
+                state.sample = state.samples.indexOf(bundledUrl);
+            }
             state.synth = action.payload;
         },
         setParam: (state, action: PayloadAction<{id: string, valuesI: number, value: number}>) => {

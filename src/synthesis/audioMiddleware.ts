@@ -3,6 +3,7 @@ import { mapToRange } from '../functions/utils';
 import { gain } from './global';
 import { applyLegacyGates } from './legacyGates';
 import { formatSynthParams } from './mapping';
+import { usesSampleBuffer } from './params';
 import sound from './sound';
 import { noteOn, noteOff, allNotesOff, stopDrone } from '../performance/actions';
 import { formatQuantumParams, Routes } from '../patching/patchingSlice';
@@ -58,18 +59,15 @@ export const audioMiddleware: Middleware<{}, AudioState> = ({ getState, dispatch
                 state.measureTime,
             );
         } else if (action.type === setSynth.type && before !== state) {
+            if (usesSampleBuffer(state.synth) && state.samples[state.sample]) sound.setBuffer(state.samples[state.sample]);
             sound.setType(state.synth, mapped());
-            if (state.synth === 'granular' && state.samples[state.sample]) sound.setBuffer(state.samples[state.sample]);
         } else if (action.type === setSample.type && state.samples[state.sample] &&
             (before !== state || (state.sampleError && action.payload === state.sample))) {
             sound.setBuffer(state.samples[state.sample]);
         } else if (action.type === loadState.type && before !== state) {
             sound.stopMeasurement();
+            if (usesSampleBuffer(state.synth) && state.samples[state.sample]) sound.setBuffer(state.samples[state.sample]);
             sound.setType(state.synth, mapped());
-            const samples = action.payload.samples;
-            if (state.synth === 'granular' && samples && samples[state.sample]) {
-                sound.setBuffer(samples[state.sample]);
-            }
             sound.mutate(mapped());
         } else if (
             before !== state && [

@@ -27,10 +27,11 @@ jest.mock('tone', () => {
         triggerRelease = jest.fn()
     }
     class Filter extends Node {
-        constructor({ frequency, type }) {
+        constructor({ frequency, type, Q }) {
             super()
             this.type = type
             this.frequency = new Signal(frequency)
+            this.Q = new Signal(Q)
         }
     }
     class GrainPlayer extends Node {
@@ -75,6 +76,15 @@ test('live high and low cuts ramp the correct filters', () => {
     expect(filters.find(fx => fx.type === 'lowpass').frequency.rampTo).toHaveBeenCalledWith(8000, 0.4, 2)
     expect(filters.find(fx => fx.type === 'highpass').frequency.rampTo).toHaveBeenCalledWith(250, 0.4, 2)
 })
+
+test('instrument cutoff and resonance leave the global high cut independent', () => {
+    const synth = new BaseSynth({ cutoff: 2400, resonance: 1.2, hicut: 14000 });
+    synth.mutate({ _cutoff: 900, _resonance: 3, _hicut: 7500 }, 2, 0.25);
+    const [instrument, effect] = synth.fx;
+    expect(instrument.frequency.rampTo).toHaveBeenCalledWith(900, 0.25, 2);
+    expect(instrument.Q.rampTo).toHaveBeenCalledWith(3, 0.25, 2);
+    expect(effect.frequency.rampTo).toHaveBeenCalledWith(7500, 0.25, 2);
+});
 
 test('live ADSR and curve controls use the existing setters, including zero values', () => {
     const synth = new BaseSynth()

@@ -2,6 +2,7 @@ import { immediate, ToneAudioBuffer } from "tone"
 import { delay, reverb, resetEffects } from "./global"
 import { getSynthByType, formatMutationParams } from "./utils"
 import { publishSampleWaveform } from "./sampleWaveform"
+import { usesSampleBuffer } from "./params"
 
 const sound = () => {
     let isPlaying = false
@@ -23,6 +24,7 @@ const sound = () => {
     const liveSynths = new Set()
     let hasPlayed = false
     const maxVoices = 8
+    const sampleReady = () => buffer.loaded && loadedUrl === sampleUrl && !loading
 
     function effects(ps, lag, time) {
         reverb.wet.rampTo(ps.reverb, lag, time)
@@ -42,7 +44,11 @@ const sound = () => {
         }
         const next = getSynthByType(synthType, ps, buffer)
         liveSynths.add(next)
-        next.onDisposeAction = () => liveSynths.delete(next)
+        next.onDisposeAction = () => {
+            liveSynths.delete(next)
+            if (synth === next) synth = null
+            voices.forEach(voice => { if (voice.synth === next) voice.synth = null })
+        }
         hasPlayed = true
         next.connect(delay)
         next.on(ps, time)
@@ -85,7 +91,7 @@ const sound = () => {
 
     function startVoice(voice) {
         if (voice.synth) return
-        if (synthType === 'granular' && (!buffer.loaded || loading)) {
+        if (usesSampleBuffer(synthType) && !sampleReady()) {
             if (!loading) setBuffer(sampleUrl)
             return
         }
@@ -171,12 +177,12 @@ const sound = () => {
                 loading = null
                 loadingUrl = null
             }
-            if (isPlaying && synthType === 'granular' && pendingPlayback) {
+            if (isPlaying && usesSampleBuffer(synthType) && pendingPlayback) {
                 const resume = pendingPlayback
                 pendingPlayback = null
                 resume()
             }
-            if (synthType === 'granular') voices.forEach(startVoice)
+            if (usesSampleBuffer(synthType)) voices.forEach(startVoice)
             return Promise.resolve()
         }
         if (url === loadingUrl && loading) return loading
@@ -193,21 +199,21 @@ const sound = () => {
                 loading = null
                 loadingUrl = null
                 loadedUrl = url
-                if (isPlaying && synthType === 'granular' && synth) {
+                if (isPlaying && usesSampleBuffer(synthType) && synth) {
                     synth.off(immediate())
                     synth = null
                 }
-                if (synthType === 'granular') releaseVoices()
+                if (usesSampleBuffer(synthType)) releaseVoices()
                 buffer.dispose()
                 buffer = nextBuffer
                 const decoded = buffer.get?.()
                 if (decoded) publishSampleWaveform(url, decoded)
-                if (isPlaying && synthType === 'granular') {
+                if (isPlaying && usesSampleBuffer(synthType)) {
                     const resume = pendingPlayback || (() => on(params))
                     pendingPlayback = null
                     resume()
                 }
-                if (synthType === 'granular') voices.forEach(startVoice)
+                if (usesSampleBuffer(synthType)) voices.forEach(startVoice)
             })
             .catch(error => {
                 nextBuffer.dispose()
@@ -229,7 +235,7 @@ const sound = () => {
         noteOff(measurementVoice)
         isPlaying = true
         params = {...ps}
-        if (synthType === 'granular' && (!buffer.loaded || loading)) {
+        if (usesSampleBuffer(synthType) && !sampleReady()) {
             pendingPlayback = () => on(params)
             if (!loading) setBuffer(sampleUrl)
             return
@@ -274,7 +280,7 @@ const sound = () => {
         stopMeasurement()
         isPlaying = true
         params = {...endPs}
-        if (synthType === 'granular' && (!buffer.loaded || loading)) {
+        if (usesSampleBuffer(synthType) && !sampleReady()) {
             pendingPlayback = () => collapse(startPs, params, lag)
             if (!loading) setBuffer(sampleUrl)
             return
@@ -325,7 +331,7 @@ const sound = () => {
             synth = null
             releaseVoices()
             synthType = type
-            if (type !== 'granular') sampleErrorHandler(false)
+            if (!usesSampleBuffer(type)) sampleErrorHandler(false)
             if (isPlaying) on(params)
             voices.forEach(startVoice)
         },

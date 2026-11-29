@@ -22,5 +22,8 @@
   },
   "include": [
     "src"
+  ],
+  "exclude": [
+    "src/synthesis/synthesisSlice - 副本.ts"
   ]
 }

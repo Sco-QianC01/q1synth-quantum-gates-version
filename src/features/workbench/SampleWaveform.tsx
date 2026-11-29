@@ -8,6 +8,7 @@ interface Props {
     failed: boolean;
     begin: number;
     end: number;
+    looping?: boolean;
     mapped: Record<Edge, boolean>;
     onChange: (edge: Edge, value: number) => void;
     onRetry: () => void;
@@ -16,7 +17,7 @@ interface Props {
 const width = 768;
 const height = 136;
 
-export default function SampleWaveform({ source, failed, begin, end, mapped, onChange, onRetry }: Props) {
+export default function SampleWaveform({ source, failed, begin, end, looping = true, mapped, onChange, onRetry }: Props) {
     const [sample, setSample] = useState<WaveformData | null>(null);
     const canvas = useRef<HTMLCanvasElement>(null);
     const plot = useRef<HTMLDivElement>(null);
@@ -51,7 +52,8 @@ export default function SampleWaveform({ source, failed, begin, end, mapped, onC
     };
     const seconds = (value: number) => ((waveform?.duration || 0) * value).toFixed(2) + ' s';
 
-    return <div className="sample-waveform" role="group" aria-label="颗粒采样循环">
+    const regionLabel = looping ? '循环' : '播放区间';
+    return <div className="sample-waveform" role="group" aria-label={regionLabel}>
         {waveform ? <>
             <div className="sample-wave-plot" ref={plot}>
                 <div className="sample-wave-region" style={{ left: begin * 100 + '%', width: (end - begin) * 100 + '%' }} />
@@ -66,12 +68,12 @@ export default function SampleWaveform({ source, failed, begin, end, mapped, onC
                     }}
                     onPointerMove={event => moveHandle(event, edge)} />)}
             </div>
-            <div className="sample-wave-readout"><span>0 s</span><span>循环 {seconds(end - begin)}</span><span>{seconds(1)}</span></div>
+            <div className="sample-wave-readout"><span>0 s</span><span>{regionLabel} {seconds(end - begin)}</span><span>{seconds(1)}</span></div>
             <div className="sample-wave-controls">
                 {(['begin', 'end'] as const).map(edge => <label key={edge}>
                     <span>{edge === 'begin' ? '起点' : '终点'}{mapped[edge] && ' · 受映射控制'}</span>
                     <output>{seconds(edge === 'begin' ? begin : end)}</output>
-                    <input type="range" min={0} max={1} step={0.01} aria-label={edge === 'begin' ? '循环起点' : '循环终点'}
+                    <input type="range" min={0} max={1} step={0.01} aria-label={`${looping ? '循环' : '播放'}${edge === 'begin' ? '起点' : '终点'}`}
                         value={edge === 'begin' ? begin : end} disabled={mapped[edge]}
                         onChange={event => update(edge, Number(event.target.value))} />
                 </label>)}

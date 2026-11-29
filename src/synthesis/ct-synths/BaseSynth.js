@@ -9,6 +9,7 @@ class BaseSynth {
     envelope;
     self = this.constructor
     #disposed = false
+    #instrumentFilter
     endTime;
     onDisposeAction;
     disposeID = null;
@@ -28,6 +29,9 @@ class BaseSynth {
     #initFX(params) {
         this.fx = Object.entries(params).map(([key, value]) => {
             switch (key) {
+                case 'cutoff':
+                    this.#instrumentFilter = new Filter({ frequency: value, Q: params.resonance, type: 'lowpass' })
+                    return this.#instrumentFilter
                 case 'dist':
                     return new Distortion({distortion: value})
                 case 'crush':
@@ -189,10 +193,16 @@ class BaseSynth {
     _crush = this._crush.bind(this)
 
     _hicut(value, time, lag = 0.1) {
-        const filter = this.fx.find(fx => fx instanceof Filter && fx.type === 'lowpass')
+        const filter = this.fx.find(fx => fx instanceof Filter && fx.type === 'lowpass' && fx !== this.#instrumentFilter)
         filter && filter.frequency.rampTo(value, lag, time)
     }
     _hicut = this._hicut.bind(this)
+
+    _cutoff(value, time, lag = 0.1) { this.#instrumentFilter?.frequency.rampTo(value, lag, time) }
+    _cutoff = this._cutoff.bind(this)
+
+    _resonance(value, time, lag = 0.1) { this.#instrumentFilter?.Q.rampTo(value, lag, time) }
+    _resonance = this._resonance.bind(this)
 
     _locut(value, time, lag = 0.1) {
         const filter = this.fx.find(fx => fx instanceof Filter && fx.type === 'highpass')

@@ -1,99 +1,93 @@
-import { Player, context, Transport } from "tone";
-import BaseSynth from "./BaseSynth";
+import { ToneBufferSource, immediate } from 'tone';
+import BaseSynth from './BaseSynth';
 
-// TODO: presets
+class Sampler extends BaseSynth {
+    #duration;
+    #start = 0;
+    #end = 1;
+    #note = 60;
+    #speed = 1;
+    #oneShotEnd = Infinity;
 
-class Sampler extends BaseSynth {    
-    synth;
-    #q = 48
-    #n = 60
-    #buffer
-    #begin = 0
-    #rate = 1
-    #snap = 1
-    #playbackRate = 1
-
-    constructor(buffer, fxParams) {
-        super(fxParams)
-        this.#buffer = buffer
-        this.#initGraph()
+    constructor(buffer, params) {
+        super(params);
+        this.#duration = buffer.duration;
+        this.synth = new ToneBufferSource({
+            url: buffer,
+            fadeIn: 0.003,
+            fadeOut: 0.006,
+            onended: () => this.dispose(immediate() + 0.025),
+        }).connect(this.envelope);
     }
 
-    #initGraph() {
-        this.synth = new Player({fadeOut: 0.1})
-        this.synth._buffer.set(this.#buffer)
-        this.synth.connect(this.envelope)
-        this.envelope.set({attack: 0, decay: 10, sustain: 1, release: 0.1})
+    #applyRegion() {
+        this.synth.loopStart = this.#start * this.#duration;
+        this.synth.loopEnd = Math.max(this.#end, this.#start + 0.01) * this.#duration;
     }
 
-    #calculatePlaybackRate() {
-        return this.#rate * Math.pow(2, (this.#n - 60)/12) * this.#snap || 0.001
+    #rate() {
+        return this.#speed * 2 ** Math.max(-5, Math.min(5, (this.#note + this.octave * 12 - 60) / 12));
     }
 
-    #setPlaybackRate() {
-        this.#playbackRate = this.#calculatePlaybackRate()
-        this.synth.set({playbackRate: this.#playbackRate})
-    }
-
-    #mutatePlaybackRate(time, lag = 0.1) {
-        this.synth._activeSources
-            .forEach(s => s 
-                && s.playbackRate.exponentialRampTo(this.#calculatePlaybackRate(), lag, time)
-            )
-    }
-
-    #formatParams(params) {
-        return {
-            ...params,
-            note: params.n || this.#n
+    on(params, time) {
+        this.time = time;
+        this.#note = params.n;
+        this.setParams(params);
+        this.synth.playbackRate.setValueAtTime(this.#rate(), time);
+        const offset = this.synth.loopStart;
+        const duration = (this.synth.loopEnd - offset) / this.#rate();
+        this.envelope.triggerAttack(time, this.amplitude);
+        if (this.synth.loop) {
+            this.synth.start(time, offset);
+        } else {
+            this.#oneShotEnd = time + duration;
+            this.synth.start(time, offset, duration);
         }
     }
 
-    play(params = {}, time) {
-        this.time = time
-        this.setParams(this.#formatParams(params))
-        
-        const duration = params.dur || (this.#buffer.length/context.sampleRate) / this.#playbackRate
-
-        this.synth.start(this.time, this.#begin, duration)
-        this.envelope.triggerAttackRelease(duration, this.time, this.amplitude)
-        
-        this.endTime = time + duration + 0.1
-        this.dispose(this.endTime)
-    }
-    
-    set note(value) {
-        this.#n = value 
-        this.#setPlaybackRate()
-    }
-    
-    set begin(value) { this.#begin = (this.#buffer.length/context.sampleRate) * value}
-    set rate(value) { 
-        this.#rate = value 
-        this.#setPlaybackRate()
-    }
-    
-    set q(value) { this.#q = value}
-    set snap(value) {
-        const { bpm } = Transport
-        const sampleLength = this.#buffer.length/context.sampleRate
-        const snapLength = (60/bpm.value/this.#q) * value
-        this.#snap = sampleLength/snapLength
-        console.log(this.#snap)
-        this.#setPlaybackRate()
+    off(time = immediate()) {
+        const release = Math.max(time, this.time);
+        if (release >= this.#oneShotEnd) return;
+        if (release > time) this.gain.gain.cancelAndHoldAtTime(time).setValueAtTime(0, time);
+        this.envelope.triggerRelease(release);
+        const end = Math.min(this.#oneShotEnd, release + this.envelope.release + 0.008);
+        this.synth.stop(end);
+        this.dispose(end + 0.04);
     }
 
-    _n(value, time, lag = 0.1) { 
-        this.#n = value
-        this.#mutatePlaybackRate(time, lag)
+    set begin(value) {
+        this.#start = Math.min(0.99, Math.max(0, value));
+        this.#applyRegion();
     }
-    _n = this._n.bind(this)
 
-    _rate(value, time, lag = 0.1) { 
-        this.#rate = value
-        this.#mutatePlaybackRate(time, lag)
+    set end(value) {
+        this.#end = Math.min(1, Math.max(0, value));
+        this.#applyRegion();
     }
-    _rate = this._rate.bind(this)
+
+    set samplerRate(value) { this.#speed = value; }
+    set samplerLoop(value) { this.synth.loop = value === 1; }
+
+    #rampRate(time, lag) {
+        if (!this.synth.loop) return;
+        this.synth.playbackRate.cancelAndHoldAtTime(time);
+        this.synth.playbackRate.rampTo(this.#rate(), lag, time);
+    }
+
+    _n(value, time, lag) {
+        this.#note = value;
+        this.#rampRate(time, lag);
+    }
+    _n = this._n.bind(this);
+
+    _samplerRate(value, time, lag) {
+        this.samplerRate = value;
+        this.#rampRate(time, lag);
+    }
+    _samplerRate = this._samplerRate.bind(this);
+
+    // Preserve the trigger mode of a sounding note.
+    _samplerLoop() {}
 }
 
-export default Sampler
+export default Sampler;

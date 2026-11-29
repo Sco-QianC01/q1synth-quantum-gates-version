@@ -11,9 +11,9 @@ import { quantumGateNames, QuantumGate, QuantumOperation, Rotation } from '../..
 import { identityRotation, rotationBetween } from '../../quantum/rotation';
 import { useMeasurement } from '../../quantum/useMeasurement';
 import { components, Component, Route, setRoute, disconnectRoute, replaceRoutes, formatQuantumParams, sourceValue } from '../../patching/patchingSlice';
-import { loadState, setSynth, setParam, reverseParamRange, setSample, setMeasureTime, setResetAfterMeasure, updateSamples, SynthType, Param } from '../../synthesis/synthesisSlice';
+import { loadState, setSynth, setParam, reverseParamRange, setSample, setMeasureTime, setResetAfterMeasure, updateSamples, synthTypes, SynthType, Param } from '../../synthesis/synthesisSlice';
 import { scaleParamValue } from '../../synthesis/mapping';
-import { effectParams, genericParams, synthesisParams } from '../../synthesis/params';
+import { effectParams, genericParams, synthesisParams, usesSampleBuffer } from '../../synthesis/params';
 import { noteOn, noteOff, allNotesOff } from '../../performance/actions';
 import { usePerformanceInput } from '../../performance/usePerformanceInput';
 import { decodeProject, encodeProject, Project, storageKey } from '../../project/project';
@@ -22,6 +22,7 @@ import { factoryPresets, factoryProject, presetSlots, presetSlotKey, presetSlotN
 import BlochView from './BlochView';
 import MidiMappingPanel from './MidiMappingPanel';
 import SampleWaveform from './SampleWaveform';
+import WavetablePanel from './WavetablePanel';
 import { usePointerDrag } from './usePointerDrag';
 import './Workbench.css';
 
@@ -32,7 +33,7 @@ const tabs = [
     { id: 'sound', label: '声音', icon: faWaveSquare },
     { id: 'midi', label: 'MIDI', icon: faPlug },
 ] as const;
-const synthLabels: Record<SynthType, string> = { fm: 'FM', granular: '颗粒', subtractive: '减法' };
+const synthLabels: Record<SynthType, string> = { fm: 'FM', sampler: '采样器', granular: '颗粒', wavetable: '波表', subtractive: '减法' };
 const keyLabels = ['Z', 'S', 'X', 'D', 'C', 'V', 'G', 'B', 'H', 'N', 'J', 'M', 'Q', '2', 'W', '3', 'E', 'R', '5', 'T', '6', 'Y', '7', 'U', ''];
 const noteNames = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 const labelComponent = (component: Component) => component === 'p1' ? 'P(1)' : component === 'radius' ? 'r' : component;
@@ -127,6 +128,8 @@ export default function Workbench() {
         phi: Math.atan2(vector.y, vector.x),
     };
     const values = formatQuantumParams(synthesis, routes, program, controls, quantum.transition);
+    const samplesEnabled = usesSampleBuffer(synthesis.synth);
+    const sampler = synthesis.synth === 'sampler';
     const measuring = !!quantum.transition;
     const measurementPhase = quantum.transition?.phase === 'resetting' ? '归零' : '测量';
     const midiMappings = (midi.mappings || []).filter(mapping =>
@@ -416,13 +419,22 @@ export default function Workbench() {
                         setPresetsOpen(!presetsOpen);
                     }}>预设</button>
                     <section className="preset-panel" id="workbench-presets" aria-label="预设库" hidden={!presetsOpen}>
-                        <h2>内置预设</h2>
-                        {factoryPresets.map(preset => <button key={preset.name} type="button" className="factory-preset"
-                            aria-label={`载入${preset.name}`}
-                            onClick={() => loadPreset(() => factoryProject(preset, synthesis.params.globalParams[0].values[0]))}>
-                            {preset.name}<span>{preset.description}</span>
-                        </button>)}
-                        <label className="preset-slot">自订槽位<select value={presetSlot} onChange={event => setPresetSlot(Number(event.target.value))}>
+                        <div className="factory-presets">
+                            {[...synthTypes, 'reference'].map(group => {
+                                const presets = factoryPresets.filter(preset => group === 'reference'
+                                    ? preset.reference : !preset.reference && preset.synth === group);
+                                if (!presets.length) return null;
+                                return <section className="preset-group" key={group}>
+                                    <h2>{group === 'reference' ? 'Actias 参考' : synthLabels[group as SynthType]}</h2>
+                                    {presets.map(preset => <button key={preset.name} type="button" className="factory-preset"
+                                        aria-label={`载入${preset.name}`}
+                                        onClick={() => loadPreset(() => factoryProject(preset, synthesis.params.globalParams[0].values[0]))}>
+                                        {preset.name}<span>{preset.description}</span>
+                                    </button>)}
+                                </section>;
+                            })}
+                        </div>
+                        <label className="preset-slot">自订槽位<select aria-label="自订槽位" value={presetSlot} onChange={event => setPresetSlot(Number(event.target.value))}>
                             {presetSlots.map(slot => <option key={slot} value={slot}>{slot} · {presetSlotName(slotEntries[slot - 1] ?? null)}</option>)}
                         </select></label>
                         <div className="preset-actions">
@@ -452,8 +464,11 @@ export default function Workbench() {
             </nav>
             <main className="wb-main">
                 <div className="wb-toolbar">
-                    <div className="engine-tabs" aria-label="声音引擎">{(['fm', 'granular', 'subtractive'] as const).map(synth =>
-                        <button key={synth} aria-pressed={synthesis.synth === synth} onClick={() => dispatch(setSynth(synth))}>{synthLabels[synth]}</button>)}</div>
+                    <div className="engine-tabs" aria-label="声音引擎">{synthTypes.map(synth =>
+                        <button key={synth} aria-pressed={synthesis.synth === synth} onClick={() => {
+                            dispatch(setSynth(synth));
+                            if (synth === 'sampler' || synth === 'wavetable') setTab('sound');
+                        }}>{synthLabels[synth]}</button>)}</div>
                     <div className="runtime-status">
                         {audioReady ? <><i className="on" />音频已启动</> : <button type="button" onClick={() => { void arm(); }}>启用音频</button>}
                         <span>{program.qubits.length} QUBITS</span>
@@ -619,17 +634,26 @@ export default function Workbench() {
                     {tab === 'sound' && <section className="sound-view" aria-label={`${synthLabels[synthesis.synth]}声音设置`}>
                         <section className="sound-section" aria-label="音源参数">
                             <header><h2>音源参数</h2>
-                                {synthesis.synth === 'granular' && <label className="sample-select">采样<select aria-label="采样" value={synthesis.sample} onChange={event => dispatch(setSample(Number(event.target.value)))}>
+                                {samplesEnabled && <label className="sample-select">采样<select aria-label="采样" value={synthesis.sample} onChange={event => dispatch(setSample(Number(event.target.value)))}>
                                     {synthesis.samples.map((url, i) => <option key={url} value={i}>{sampleName(url)}</option>)}</select></label>}
                             </header>
-                            {synthesis.synth === 'granular' && <SampleWaveform source={synthesis.samples[synthesis.sample]} failed={synthesis.sampleError}
-                                begin={values.begin} end={values.end}
+                            {sampler && <label className="sample-mode">触发方式<select aria-label="采样触发方式"
+                                value={values.samplerLoop} disabled={routes.some(route => route.param === 'samplerLoop')}
+                                onChange={event => dispatch(setParam({ id: 'samplerLoop', valuesI: 0, value: Number(event.target.value) }))}>
+                                <option value={0}>单次</option><option value={1}>循环</option>
+                            </select></label>}
+                            {samplesEnabled && <SampleWaveform source={synthesis.samples[synthesis.sample]} failed={synthesis.sampleError}
+                                begin={values.begin} end={values.end} looping={!sampler || values.samplerLoop === 1}
                                 mapped={{
                                     begin: routes.some(route => route.param === 'begin'),
                                     end: routes.some(route => route.param === 'end'),
                                 }}
                                 onChange={(id, value) => dispatch(setParam({ id, valuesI: 0, value }))}
                                 onRetry={() => dispatch(setSample(synthesis.sample))} />}
+                            {synthesis.synth === 'wavetable' && <WavetablePanel table={values.waveTable === 1 ? 1 : 0}
+                                position={values.wavePosition} mappedTable={routes.some(route => route.param === 'waveTable')}
+                                mappedPosition={routes.some(route => route.param === 'wavePosition')}
+                                onChange={(id, value) => dispatch(setParam({ id, valuesI: 0, value }))} />}
                             {patchRows(false, false, false, synthesisParams[synthesis.synth])}
                         </section>
                         <div className="sound-envelopes">{envelope('envParams', '振幅包络')}{synthesis.synth === 'fm' && envelope('modEnvParams', '调制包络')}</div>

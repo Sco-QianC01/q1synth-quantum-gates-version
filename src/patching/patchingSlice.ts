@@ -4,6 +4,7 @@ import type { SynthesisState } from '../synthesis/synthesisSlice';
 import { scaleParamValue } from '../synthesis/mapping';
 import { removeQubit, replaceProgram } from '../quantum/quantumSlice';
 import { validateQuantumProgram } from '../quantum/model';
+import { usesSampleBuffer } from '../synthesis/params';
 
 export const components = ['x', 'y', 'z', 'p1', 'radius'] as const;
 export type Component = typeof components[number];
@@ -67,10 +68,12 @@ export function formatQuantumParams(
         const from = start.n + octave(start.oct);
         const to = end.n + octave(end.oct);
         const pitchProgress = synthesis.synth === 'granular' ? Math.min(1, progress * 10) : progress;
+        if ('samplerLoop' in values) values.samplerLoop = Math.round(values.samplerLoop);
+        if ('waveTable' in values) values.waveTable = Math.round(values.waveTable);
         const pitch = from + (to - from) * pitchProgress;
         values.n = pitch - octave(values.oct);
         if ('detune' in values) values.detune = start.detune + (end.detune - start.detune) * Math.min(1, progress * 10);
-        ['hicut', 'locut', ...(synthesis.synth === 'subtractive' ? ['rate'] : [])].forEach(key => {
+        ['cutoff', 'hicut', 'locut', ...(synthesis.synth === 'subtractive' ? ['rate'] : [])].forEach(key => {
             if (start[key] > 0 && end[key] > 0) values[key] = start[key] * (end[key] / start[key]) ** progress;
         });
         return values;
@@ -87,7 +90,7 @@ export function formatQuantumParams(
     });
     ['envParams', 'modEnvParams'].forEach(group =>
         synthesis.params[group].forEach(param => { values[param.id] = scaleParamValue(param, param.values[0]); }));
-    if (synthesis.synth === 'granular') {
+    if (usesSampleBuffer(synthesis.synth)) {
         values.begin = Math.min(values.begin, 0.99);
         values.end = Math.max(values.begin + 0.01, values.end);
     }

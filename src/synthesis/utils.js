@@ -1,5 +1,5 @@
 import { Transport } from "tone"
-import { CtFMSynth, CtGranular, CtDuoSynth } from "./ct-synths";
+import { CtFMSynth, CtGranular, CtDuoSynth, CtSampler, CtWavetable } from "./ct-synths";
 
 export const formatMutationParams = (params) => {
     return Object.entries(params).reduce((obj, [key, value]) => ({
@@ -17,6 +17,10 @@ export const getSynthByType = (type, params, buffer) => {
             return new CtFMSynth(params)
         case 'granular':
             return new CtGranular(buffer, params)
+        case 'sampler':
+            return new CtSampler(buffer, params)
+        case 'wavetable':
+            return new CtWavetable(params)
         case 'subtractive':
             return new CtDuoSynth(params)
         default:

@@ -10,6 +10,7 @@ import { GateName, gateNames, getGates, addGate, removeGate, setGateValue, Synth
 import { getMidiInputs, setActiveInput, getActiveMidiInput, getMidiStatus, getMidiError } from '../../midi/midiSlice';
 import { getUseQasm, getQasmStatus, getBackend, setBackend } from '../../qasm/qasmSlice';
 import { getSynth, getEnvParams, getModEnvParams, setParam } from '../../synthesis/synthesisSlice';
+import { usesSampleBuffer } from '../../synthesis/params';
 import {
     getQuantumProgram, addQubit, removeQubit, setQubitAngle,
     addGate as addCircuitGate, removeGate as removeCircuitGate, moveGate as moveCircuitGate,
@@ -124,7 +125,7 @@ export function SidePanel() {
                         <SliderGroup group="envParams" label="包络" params={envParams} onChange={handleParamChange} />
 
                         {
-                            synth !== 'granular' &&
+                            (synth === 'fm' || synth === 'subtractive') &&
                             <SliderGroup
                                 group="modEnvParams"
                                 label={`${synth === 'fm' ? '调制' : '滤波器'}包络`}
@@ -136,7 +137,7 @@ export function SidePanel() {
                         <SliderGroup group="globalParams" label="全局" params={globalParams} onChange={handleParamChange} />
 
                         {
-                            synth === 'granular' &&
+                            usesSampleBuffer(synth) &&
                             <Select
                                 title="Sample"
                                 options={

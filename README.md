@@ -25,8 +25,8 @@ QASM 或 OSC 服务；使用粒子音源时才需要载入所选采样。默认�
 MIDI 页可学习各量子比特的 θ/φ、总音量和 Z 测量；选择目标后移动控制器，
 首条 CC 建立通道映射，后续消息执行控制。CC64 仍用于延音。
 映射随工程保存，旧工程可继续打开。参考对照与验收见 `docs/reference-comparison.md`。
-使用外接 MIDI 前可以点击“启用音频”。工程工具栏的“预设”提供玻璃脉冲（FM）、
-双星合鸣（减法）和冷雾颗粒（使用本地采样）。八个自订槽位可保存当前量子电路、
+使用外接 MIDI 前可以点击“启用音频”。工程工具栏的“预设”按音源整理内置音色，
+另有 Actias 参考组。八个自订槽位可保存当前量子电路、
 声音和 MIDI 映射。槽位在当前浏览器中保存，载入后可用“导出工程”带走。
 工程可保存到浏览器，并以版本 1 JSON 文件导入或导出。
 点击“演奏模式”可展开布洛赫球和演奏区域。按 Esc 或点击“退出演奏”返回原编辑页，
@@ -37,6 +37,8 @@ MIDI 页可学习各量子比特的 θ/φ、总音量和 Z 测量；选择目标
 可继续通过下拉框选择来源、按当前球筛选、查看读数，以及用 ⇄ 交换 A/B 两端。
 声音页按音源参数、包络、音高与增益、效果分组。颗粒音源显示当前采样的波形，
 可拖动循环起止点，也可用滑杆调整。已接线的端点显示当前映射值。
+独立采样器支持变调、单次触发和循环。波表音源有两套四帧波表，可在发声时连续扫描，
+并对采样器和波表分别设置截止频率与共振。音源、播放区间、波表位置和连线均随预设保存。
 “经典视图”保留原单量子位界面与八槽位预设；下文的旧英文说明针对经典视图。
 新工作台执行本地状态向量模拟，不通过旧 QASM 或 OSC 路径发送数据。
 电路引擎使用的 Quantum Circuit 许可见 `public/quantum-circuit-LICENSE.txt`。
@@ -44,7 +46,7 @@ MIDI 页可学习各量子比特的 θ/φ、总音量和 Z 测量；选择目标
 模块状态和验收边界见 `docs/development-status.md`；设计与实现记录见
 `DESIGN.md` 和 `docs/design/README.md`。
 
-You can try it on the following website: https://q1synth-quantum-gates-version.vercel.app/
+正式站 [Q1Synth](https://q1synth.pages.dev/)。
 
 ## New Features
 In addition to the original functionality, this version of Q1Synth introduces quantum gate operations. Quantum gates manipulate the state of qubits in various ways, allowing for more complex quantum computations and experiments. This extension provides users with additional controls and parameters to apply different quantum gates and observe their effects on qubit states.
