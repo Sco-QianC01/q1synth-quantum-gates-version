@@ -15,11 +15,12 @@ export const granularParams: Param[] = [
     { type: '重叠', id: 'overlap', min: 0.1, max: 1, step: 0, values: [0, 0.5], selected: false }, // overlap -> 重叠
     { type: '开始', id: 'begin', min: 0, max: 1, step: 0, values: [0, 0], selected: false }, // begin -> 开始
     { type: '结束', id: 'end', min: 0, max: 1, step: 0, values: [1, 1], selected: false }, // end -> 结束
+    { type: '滑音（半音）', id: 'bend', min: -7, max: 7, step: 0, values: [0.5, 0.5], selected: false },
 ]
 
 export const samplerParams: Param[] = [
     { type: '采样速率', id: 'samplerRate', min: 0.25, max: 4, step: 0, values: [0.2, 0.2], selected: false },
-    ...granularParams.slice(3),
+    ...granularParams.slice(3, 5),
     { type: '循环模式', id: 'samplerLoop', min: 0, max: 1, step: 1, values: [0, 0], selected: false },
     ...instrumentFilter,
 ]

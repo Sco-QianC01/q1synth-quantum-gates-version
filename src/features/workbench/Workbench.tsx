@@ -36,7 +36,11 @@ const tabs = [
 const synthLabels: Record<SynthType, string> = { fm: 'FM', sampler: '采样器', granular: '颗粒', wavetable: '波表', subtractive: '减法' };
 const keyLabels = ['Z', 'S', 'X', 'D', 'C', 'V', 'G', 'B', 'H', 'N', 'J', 'M', 'Q', '2', 'W', '3', 'E', 'R', '5', 'T', '6', 'Y', '7', 'U', ''];
 const noteNames = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
-const componentLabels: Record<Component, string> = { x: 'x', y: 'y', z: 'z', p1: 'P(1)', radius: 'r', gesture: '拖动' };
+const componentLabels: Record<Component, string> = {
+    x: 'x', y: 'y', z: 'z', p1: 'P(1)', radius: 'r', gesture: '拖动',
+    gestureX: '横拖', gestureUp: '上拖', gestureDown: '下拖',
+};
+const directionArrows: Partial<Record<Component, string>> = { gestureX: '↔', gestureUp: '↑', gestureDown: '↓' };
 const labelComponent = (component: Component) => componentLabels[component];
 type PatchSource = Pick<Route, 'qubit' | 'component'>;
 type DragItem = { kind: 'new'; gate: QuantumGate } | { kind: 'gate'; operation: QuantumOperation } | { kind: 'patch'; source: PatchSource };
@@ -339,7 +343,7 @@ export default function Workbench() {
         aria-label={`${param.type}${suffix}`} onChange={event => dispatch(setParam({ id: param.id, valuesI: endpoint, value: Number(event.target.value) }))} />;
     const params = [...synthesis.params.xParams, ...synthesis.params.yParams, ...synthesis.params.zParams];
     const primaryParamIds = ['n', ...synthesisParams[synthesis.synth].slice(0, 2).map(param => param.id),
-        'pan', 'reverb', ...routes.filter(route => route.component === 'gesture').map(route => route.param)];
+        'pan', 'reverb', ...routes.filter(route => route.component.startsWith('gesture')).map(route => route.param)];
     const patchRows = (compact: boolean, selectedOnly = false, jacks = false, group?: Param[]) => {
         const visible = params.filter(param => (!compact || primaryParamIds.includes(param.id)) &&
             (!group || group.some(item => item.id === param.id)) &&
@@ -518,6 +522,8 @@ export default function Workbench() {
                                 {program.qubits.map((qubit, qubitIndex) => {
                                     const qubitVector = displayVectors[qubitIndex];
                                     const selectedQubit = active.id === qubit.id;
+                                    const gestures = routes.filter(route =>
+                                        route.qubit === qubit.id && directionArrows[route.component] && params.some(param => param.id === route.param));
                                     return <article className={`bloch-overview-item ${selectedQubit ? 'selected' : ''}`} key={qubit.id}>
                                         <header>
                                             <button className="bloch-qubit-select" aria-label={`选择量子比特 q${qubitIndex}`} aria-pressed={selectedQubit}
@@ -530,6 +536,12 @@ export default function Workbench() {
                                         </header>
                                         <BlochView vector={qubitVector} rotation={displayRotations[qubitIndex]} disabled={measuring} label={`q${qubitIndex}`}
                                             onRotate={(delta: Rotation) => dispatch(rotateQubit({ id: qubit.id, delta }))} />
+                                        {gestures.length > 0 && <div className="sphere-gestures">
+                                            {gestures.map(route => <span key={route.param}>
+                                                <b>{directionArrows[route.component]}</b> {route.param === 'bend' ? '音高' :
+                                                    params.find(param => param.id === route.param)?.type}
+                                            </span>)}
+                                        </div>}
                                         <div className="vector-values">{(['x', 'y', 'z', 'radius'] as const).map(axis =>
                                             <span key={axis}><b>{axis === 'radius' ? 'r' : axis}</b>{qubitVector[axis].toFixed(3)}</span>)}</div>
                                     </article>;

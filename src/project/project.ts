@@ -62,6 +62,13 @@ export function decodeProject(text: string): Project {
             return { ...param, values: [...entry.values] };
         });
     });
+    // Granular projects saved before pitch bend use the neutral default.
+    const bend = movable.get('bend');
+    if (bend && !seenParams.has(bend.id)) {
+        const group = movableGroups.find(key => params[key].some(param => param.id === bend.id))!;
+        normalizedParams[group].push(bend);
+        seenParams.add(bend.id);
+    }
     if (Array.from(movable.keys()).some(id => !seenParams.has(id))) throw new Error('参数数据缺失');
     const ids = new Set(synthTypes.flatMap(synth =>
         Object.values(reducer(undefined, setSynth(synth)).params).flat().map(param => param.id)));

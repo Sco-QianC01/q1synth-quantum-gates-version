@@ -1,6 +1,22 @@
 import type { BlochVector, Rotation } from './model';
 
 export const identityRotation: Rotation = [0, 0, 0, 1];
+export const blochCameraPosition = [2.2, 1.2, 3.8] as const;
+
+const [cameraX, cameraY, cameraZ] = blochCameraPosition;
+const cameraLength = Math.hypot(...blochCameraPosition);
+const horizontalLength = Math.hypot(cameraX, cameraZ);
+
+export function projectedBallMotion([x, y, z, w]: Rotation) {
+    // World-space quaternion expressed in the same right/up/forward basis as the sphere camera.
+    const right = (cameraZ * x + cameraX * y) / horizontalLength;
+    const forward = (cameraX * x - cameraZ * y + cameraY * z) / cameraLength;
+    const up = (horizontalLength * z - cameraY * (cameraX * x - cameraZ * y) / horizontalLength) / cameraLength;
+    return {
+        horizontal: Math.max(-1, Math.min(1, 2 * (right * forward + up * w))),
+        vertical: Math.max(-1, Math.min(1, 2 * (up * forward - right * w))),
+    };
+}
 
 export function normalizeRotation(value: unknown): Rotation | undefined {
     if (!Array.isArray(value) || value.length !== 4 || !Array.from(value).every(Number.isFinite)) return;

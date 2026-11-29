@@ -23,5 +23,7 @@ export function formatSynthParams(params: {[key: string]: Param[]}, qubit: Coord
         ...params.envParams.map(param => ({ id: param.id, value: param.values[0] })),
         ...params.modEnvParams.map(param => ({ id: param.id, value: param.values[0] })),
     ];
-    return flattened.reduce((result, {id, value}) => ({ ...result, [id]: value }), {});
+    const values = flattened.reduce<Record<string, number>>((result, {id, value}) => ({ ...result, [id]: value }), {});
+    if ('bend' in values) values.n += values.bend;
+    return values;
 }

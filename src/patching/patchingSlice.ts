@@ -4,9 +4,10 @@ import type { SynthesisState } from '../synthesis/synthesisSlice';
 import { scaleParamValue } from '../synthesis/mapping';
 import { removeQubit, replaceProgram } from '../quantum/quantumSlice';
 import { validateQuantumProgram } from '../quantum/model';
+import { identityRotation, projectedBallMotion } from '../quantum/rotation';
 import { usesSampleBuffer } from '../synthesis/params';
 
-export const components = ['x', 'y', 'z', 'p1', 'radius', 'gesture'] as const;
+export const components = ['x', 'y', 'z', 'p1', 'radius', 'gesture', 'gestureX', 'gestureUp', 'gestureDown'] as const;
 export type Component = typeof components[number];
 export interface Route { param: string; qubit: string; component: Component }
 export type Routes = Route[];
@@ -46,8 +47,13 @@ export function sourceValue(route: Route, program: QuantumProgram, result: Quant
     if (index < 0) return 0;
     if (route.component === 'gesture') {
         // Read the applied rotation directly so even a maximally mixed qubit can modulate a voice.
-        const [x, y, z, w] = program.qubits[index].rotation || [0, 0, 0, 1];
+        const [x, y, z, w] = program.qubits[index].rotation || identityRotation;
         return 2 * Math.atan2(Math.hypot(x, y, z), Math.abs(w)) / Math.PI;
+    }
+    if (route.component === 'gestureX' || route.component === 'gestureUp' || route.component === 'gestureDown') {
+        const { horizontal, vertical } = projectedBallMotion(program.qubits[index].rotation || identityRotation);
+        if (route.component === 'gestureX') return (horizontal + 1) / 2;
+        return Math.max(0, route.component === 'gestureUp' ? vertical : -vertical);
     }
     if (route.component === 'p1') return result.marginalProbabilities[index];
     const value = result.blochVectors[index][route.component];
@@ -95,6 +101,7 @@ export function formatQuantumParams(
     });
     ['envParams', 'modEnvParams'].forEach(group =>
         synthesis.params[group].forEach(param => { values[param.id] = scaleParamValue(param, param.values[0]); }));
+    if ('bend' in values) values.n += values.bend;
     if (usesSampleBuffer(synthesis.synth)) {
         values.begin = Math.min(values.begin, 0.99);
         values.end = Math.max(values.begin + 0.01, values.end);

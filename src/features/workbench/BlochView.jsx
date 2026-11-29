@@ -1,10 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { TrackballControls } from 'three/examples/jsm/controls/TrackballControls';
+import { blochCameraPosition, identityRotation } from '../../quantum/rotation';
 
-const neutralRotation = [0, 0, 0, 1];
-
-export default function BlochView({ vector, rotation = neutralRotation, label, disabled = false, onRotate }) {
+export default function BlochView({ vector, rotation = identityRotation, label, disabled = false, onRotate }) {
     const host = useRef(null);
     const stage = useRef(null);
     const north = useRef(null);
@@ -27,7 +26,7 @@ export default function BlochView({ vector, rotation = neutralRotation, label, d
         element.appendChild(renderer.domElement);
         const scene = new THREE.Scene();
         const camera = new THREE.OrthographicCamera(-1.3, 1.3, 1.3, -1.3, 0.1, 20);
-        camera.position.set(2.2, 1.2, 3.8);
+        camera.position.set(...blochCameraPosition);
         camera.lookAt(0, 0, 0);
         camera.updateMatrixWorld();
         const grid = new THREE.Group();
@@ -279,7 +278,7 @@ export default function BlochView({ vector, rotation = neutralRotation, label, d
             const view = sceneRef.current;
             if (disabled || !view || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
             event.preventDefault();
-            const angle = (event.shiftKey ? 0.01 : 0.08) * (['ArrowLeft', 'ArrowDown'].includes(event.key) ? -1 : 1);
+            const angle = (event.shiftKey ? 0.01 : 0.08) * (['ArrowLeft', 'ArrowUp'].includes(event.key) ? -1 : 1);
             const axis = new THREE.Vector3(...(event.key.includes('Left') || event.key.includes('Right') ? [0, 1, 0] : [1, 0, 0]));
             axis.applyQuaternion(view.camera.quaternion);
             const q = new THREE.Quaternion().setFromAxisAngle(axis, angle);

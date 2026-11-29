@@ -26,6 +26,19 @@ async function main() {
             window.__meters.push(meter);
             return destination;
         };
+        const scheduledValues = new WeakMap();
+        const setValueAtTime = AudioParam.prototype.setValueAtTime;
+        AudioParam.prototype.setValueAtTime = function (value, time) {
+            scheduledValues.set(this, value);
+            return setValueAtTime.call(this, value, time);
+        };
+        const start = AudioBufferSourceNode.prototype.start;
+        AudioBufferSourceNode.prototype.start = function (time, offset, ...rest) {
+            if (window.__grains && this.loop && this.buffer?.duration > 1) {
+                window.__grains.push({ time, offset, pitch: scheduledValues.get(this.playbackRate) ?? this.playbackRate.value });
+            }
+            return start.call(this, time, offset, ...rest);
+        };
     });
     const readPeak = () => page.evaluate(async () => {
         let peak = 0;
@@ -75,14 +88,14 @@ async function main() {
     }, value);
     const pianoOn = async () => { await page.locator('h1').click(); await page.keyboard.down('q'); };
     const pianoOff = () => page.keyboard.up('q');
-    const dragSphere = async index => {
+    const dragSphere = async (index, horizontal = 0.34, vertical = 0.23) => {
         const stage = page.locator('.bloch-stage').nth(index);
         await stage.scrollIntoViewIfNeeded();
         const before = await stage.getAttribute('data-rotation');
         const box = await stage.boundingBox();
         await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
         await page.mouse.down();
-        await page.mouse.move(box.x + box.width * 0.84, box.y + box.height * 0.73, { steps: 10 });
+        await page.mouse.move(box.x + box.width * (0.5 + horizontal), box.y + box.height * (0.5 + vertical), { steps: 10 });
         await page.mouse.up();
         await page.waitForFunction(({ index, before }) =>
             document.querySelectorAll('.bloch-stage')[index].getAttribute('data-rotation') !== before, { index, before });
@@ -229,7 +242,7 @@ async function main() {
         }
         checks.granular = [];
         for (const [name, sample, params] of [
-            ['冷雾颗粒', 'IBM_Refrigerators.wav', ['locut', 'reverb', 'amp']],
+            ['冷雾颗粒', 'IBM_Refrigerators.wav', ['bend', 'reverb', 'amp']],
             ['细雾颗粒', 'IBM_Refrigerators.wav', ['locut', 'reverb', 'amp']],
             ['深湾冷雾', 'IBM_Refrigerators.wav', ['hicut', 'amp']],
             ['弦雾漂移', 'Soft_String.wav', ['hicut', 'amp']],
@@ -253,7 +266,8 @@ async function main() {
             const drag = [];
             for (const [index, param] of params.entries()) {
                 const row = page.locator(`[data-patch-param="${param}"]`);
-                assert.equal(await row.locator('select').inputValue(), `q${index}:gesture`);
+                const component = param === 'bend' ? 'gestureX' : 'gesture';
+                assert.equal(await row.locator('select').inputValue(), `q${index}:${component}`);
                 const before = await Promise.all(params.map(item => output(item).textContent()));
                 await dragSphere(index);
                 const after = await Promise.all(params.map(item => output(item).textContent()));
@@ -303,6 +317,73 @@ async function main() {
             `Dragging the mixed-state sphere should control held audio: ${silent} → ${sounding} → ${reset}`);
         checks.granularDragAudio = { silent, sounding, reset };
         await button('全部停音').click();
+
+        await openPreset('冷雾颗粒');
+        await wave.waitFor();
+        await button('量子比特').click();
+        await button('持续音').click();
+        await pianoOn();
+        await pianoOff();
+        const grainStats = async () => {
+            // Only collect newly scheduled grains after the previous parameter ramp settles.
+            await page.waitForTimeout(300);
+            const grains = await page.evaluate(async () => {
+                window.__grains = [];
+                await new Promise(resolve => setTimeout(resolve, 1050));
+                const result = window.__grains;
+                window.__grains = null;
+                return result;
+            });
+            assert.ok(grains.length >= 4, 'The held note did not schedule enough actual audio grains');
+            const median = values => values.sort((a, b) => a - b)[Math.floor(values.length / 2)];
+            const step = median(grains.slice(1).map((grain, i) => grain.offset - grains[i].offset));
+            const cadence = median(grains.slice(1).map((grain, i) => grain.time - grains[i].time));
+            return { pitch: median(grains.map(grain => grain.pitch)), step, cadence, scan: step / cadence };
+        };
+        const readMotion = () => page.locator('.route-table.compact').evaluate(table =>
+            Object.fromEntries(['滑音（半音）', '大小', '速率'].map(label => {
+                const row = [...table.querySelectorAll('.route-row')].find(row =>
+                    row.querySelector('.route-name span')?.textContent === label);
+                return [label, Number(row.querySelector('.route-name output').textContent)];
+            })));
+        const baseline = { values: await readMotion(), audio: await grainStats() };
+        assert.ok(baseline.audio.step > 0 && baseline.audio.cadence > 0);
+        checks.granularDirections = { baseline };
+        const stateBeforeDirection = await page.locator('.bloch-stage').first().getAttribute('aria-label');
+        for (const [name, x, y, pitchSign] of [['left', -0.21, 0, -1], ['right', 0.21, 0, 1], ['up', 0, -0.24, 0], ['down', 0, 0.24, 0]]) {
+            await button('复位旋转 q0').click();
+            await dragSphere(0, x, y);
+            assert.equal(await page.locator('.piano-key.held').count(), 1);
+            assert.equal(await page.locator('.bloch-stage').first().getAttribute('aria-label'), stateBeforeDirection);
+            const values = await readMotion();
+            const audio = await grainStats();
+            const peak = await readPeak();
+            assert.ok(peak > 0.005 && peak < 0.96, name + ' held audio peak ' + peak);
+            if (pitchSign) {
+                assert.ok(values['滑音（半音）'] * pitchSign > 2 && Math.log2(audio.pitch / baseline.audio.pitch) * pitchSign > 2 / 12,
+                    name + ' pitch does not match the drag: ' + JSON.stringify({ values, audio, baseline }));
+                assert.equal(values['大小'], baseline.values['大小']);
+                assert.equal(values['速率'], baseline.values['速率']);
+            } else {
+                assert.equal(values['滑音（半音）'], 0);
+                assert.ok(Math.abs(audio.pitch - baseline.audio.pitch) < 0.001);
+                if (name === 'up') {
+                    assert.ok(values['大小'] < baseline.values['大小'] * 0.8 && audio.step < baseline.audio.step * 0.8);
+                    assert.equal(values['速率'], baseline.values['速率']);
+                } else {
+                    assert.ok(values['速率'] > baseline.values['速率'] * 1.3 && audio.scan > baseline.audio.scan * 1.3);
+                    assert.equal(values['大小'], baseline.values['大小']);
+                    assert.ok(Math.abs(audio.step - baseline.audio.step) < 0.01);
+                }
+            }
+            checks.granularDirections[name] = { values, audio, peak };
+        }
+        await button('全部停音').click();
+        await writeSlot('5', '方向拖动验收');
+        await readSlot('5');
+        assert.equal(await field('滑音（半音）来源').inputValue(), 'q0:gestureX');
+        assert.equal(await field('大小来源').inputValue(), 'q0:gestureUp');
+        assert.equal(await field('速率来源').inputValue(), 'q0:gestureDown');
 
         await openPreset('弦雾漂移');
         await wave.waitFor();

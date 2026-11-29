@@ -105,6 +105,19 @@ test('engine switching keeps common edits and grouping in the saved project', ()
     expect(restored.synthesis.params.yParams.find(param => param.id === 'amp')?.values).toEqual([0, 0]);
     expect(restored.synthesis.params.xParams.some(param => param.id === 'amp')).toBe(false);
 });
+
+test('opens older granular projects with neutral pitch and round trips a directional route', () => {
+    const granular = reducer(state, setSynth('granular'));
+    const saved = JSON.parse(encodeProject('颗粒工程', program, [], granular));
+    for (const group of ['xParams', 'yParams', 'zParams']) {
+        saved.synthesis.params[group] = saved.synthesis.params[group].filter((param: { id: string }) => param.id !== 'bend');
+    }
+    const restored = decodeProject(JSON.stringify(saved));
+    const params = Object.values(restored.synthesis.params).flat();
+    expect(params.find(param => param.id === 'bend')?.values).toEqual([0.5, 0.5]);
+    const routes = [{ param: 'bend', qubit: 'q0', component: 'gestureX' as const }];
+    expect(decodeProject(encodeProject('滑音工程', program, routes, granular)).routes).toEqual(routes);
+});
 test('new rotations and reset settings round trip while older projects retain defaults', () => {
     const rotated = { ...program, qubits: [{ ...program.qubits[0], rotation: [0, 1, 0, 0] as [number, number, number, number] }] };
     const data = JSON.parse(encodeProject('旋转工程', rotated, [], { ...state, resetAfterMeasure: false }));
