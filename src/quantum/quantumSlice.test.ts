@@ -1,5 +1,5 @@
 import reducer, {
-    addQubit, removeQubit, setQubitAngle, addGate, moveGate, removeGate,
+    addQubit, removeQubit, setQubitAngle, addGate, dropGate, updateGate, moveGate, removeGate,
     setMeasurement, clearMeasurement, getQuantumProgram, getQuantumOutput, measureQuantum, replaceProgram,
 } from './quantumSlice';
 import type { QuantumState } from './quantumSlice';
@@ -55,6 +55,29 @@ function bellState() {
     return reducer(state, addGate({ gate: 'CX', control: first.id, target: second.id }));
 }
 
+test('inserts and moves gates around stable anchors while preserving their settings', () => {
+    const state = bellState();
+    const [q0, q1] = state.program.qubits;
+    const [h, cx] = state.program.gates;
+    const insert = dropGate({ gate: 'Ry', target: q1.id, angle: Math.PI, before: cx.id });
+    const inserted = reducer(state, insert);
+    const rotation = inserted.program.gates[1];
+    expect(inserted.program.gates).toEqual([h, { id: rotation.id, gate: 'Ry', target: q1.id, angle: Math.PI }, cx]);
+    const moved = reducer(inserted, dropGate({ id: h.id, target: q1.id }));
+    expect(moved.program.gates).toEqual([rotation, cx, { ...h, target: q1.id }]);
+    const reordered = reducer(moved, dropGate({ id: cx.id, target: q1.id, before: rotation.id }));
+    expect(reordered.program.gates).toEqual([cx, rotation, { ...h, target: q1.id }]);
+    const measured = reducer(reordered, setMeasurement([0, 0]));
+    expect(reducer(measured, dropGate({ id: cx.id, target: q0.id }))).toBe(measured);
+    expect(reducer(measured, dropGate({ id: cx.id, target: q1.id, before: rotation.id }))).toBe(measured);
+    expect(reducer(measured, dropGate({ id: cx.id, target: q1.id, before: cx.id }))).toBe(measured);
+    expect(reducer(measured, dropGate({ gate: 'X', target: q1.id, before: 'missing' }))).toBe(measured);
+    expect(reducer(measured, dropGate({ id: rotation.id, target: q0.id, before: rotation.id })).measurement).toBeNull();
+    const full = { ...state, program: { ...state.program,
+        gates: Array.from({ length: 128 }, (_, i) => ({ ...h, id: String(i) })) } };
+    expect(reducer(full, dropGate({ gate: 'H', target: q0.id }))).toBe(full);
+});
+
 test('output is memoized and measurement projects Z basis without modifying preparation', () => {
     const prepared = bellState();
     const output = getQuantumOutput(root(prepared));
@@ -102,6 +125,7 @@ test('all accepted program edits clear measurement, rejected edits preserve it',
         addQubit(), removeQubit(second.id),
         setQubitAngle({ id: first.id, axis: 'phi', value: 0.2 }),
         addGate({ gate: 'X', target: first.id }),
+        updateGate({ ...h, gate: 'X' }),
         removeGate(h.id), moveGate({ id: cx.id, direction: -1 }),
     ];
     edits.forEach(action => expect(reducer(state, action).measurement).toBeNull());
@@ -110,6 +134,10 @@ test('all accepted program edits clear measurement, rejected edits preserve it',
         setQubitAngle({ id: first.id, axis: 'theta', value: NaN }),
         setQubitAngle({ id: 'missing', axis: 'theta', value: 0 }),
         addGate({ gate: 'CX', control: first.id, target: first.id }),
+        updateGate({ ...cx, control: cx.target }),
+        updateGate({ ...h, gate: 'Rx', angle: NaN }),
+        updateGate({ ...h, id: 'missing' }),
+        updateGate(h),
         moveGate({ id: h.id, direction: -1 }),
     ];
     rejected.forEach(action => expect(reducer(state, action)).toBe(state));

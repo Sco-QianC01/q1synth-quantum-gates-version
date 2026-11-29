@@ -6,7 +6,7 @@ import Workbench from './Workbench';
 import data from '../../data/dataSlice';
 import midi, { setMidiMapping } from '../../midi/midiSlice';
 import qasm from '../../qasm/qasmSlice';
-import quantum, { addQubit, clearMeasurement, finishMeasurement, setQubitAngle, startMeasurement } from '../../quantum/quantumSlice';
+import quantum, { addGate, addQubit, clearMeasurement, finishMeasurement, setQubitAngle, startMeasurement } from '../../quantum/quantumSlice';
 import { identityRotation } from '../../quantum/rotation';
 import synthesis, { setResetAfterMeasure } from '../../synthesis/synthesisSlice';
 import patching from '../../patching/patchingSlice';
@@ -199,4 +199,83 @@ test('keeps user presets across reloads and preserves occupied slots on cancelle
     fireEvent.click(next.getByText('清空槽位', { selector: 'button' }));
     expect(next.getByLabelText('自订槽位')).toHaveTextContent('空槽');
     expect(reopened.getState().project.name).toBe('排练 A');
+});
+
+test('keeps held notes and an active measurement while showing the performance view', async () => {
+    const store = configureStore({ reducer: { data, midi, qasm, quantum, synthesis, patching, project } });
+    store.dispatch(setResetAfterMeasure(false));
+    const view = render(<Provider store={store}><Workbench /></Provider>);
+    fireEvent.change(view.getByLabelText('工程名称'), { target: { value: '演出草稿' } });
+    fireEvent.click(view.getByText('映射', { selector: '.wb-nav span' }));
+    await act(async () => {
+        fireEvent.click(view.getByText('持续音', { selector: 'button' }));
+        await Promise.resolve();
+    });
+    await act(async () => {
+        fireEvent.keyDown(window, { code: 'KeyZ' });
+        fireEvent.keyUp(window, { code: 'KeyZ' });
+        fireEvent.click(view.getByText('测量 Z', { selector: 'button' }));
+        await Promise.resolve();
+    });
+    const measurement = store.getState().quantum.transition;
+    expect(measurement).not.toBeNull();
+    expect(view.container.querySelectorAll('.piano-key.held')).toHaveLength(1);
+
+    fireEvent.click(view.getByText('演奏模式', { selector: 'button' }));
+    expect(view.container.querySelector('.workbench--perform .bloch-stage')).toBeInTheDocument();
+    expect(view.getByText('退出演奏', { selector: 'button' })).toBeInTheDocument();
+    expect(store.getState().quantum.transition).toBe(measurement);
+    expect(view.container.querySelectorAll('.piano-key.held')).toHaveLength(1);
+
+    fireEvent.keyDown(window, { key: 'Escape', code: 'Escape' });
+    expect(view.getByText('声音参数映射')).toBeInTheDocument();
+    expect(view.getByLabelText('工程名称')).toHaveValue('演出草稿');
+    expect(store.getState().quantum.transition).toBe(measurement);
+    finishFrame();
+    expect(view.container.querySelectorAll('.piano-key.held')).toHaveLength(1);
+});
+
+test('edits a gate in place from the circuit and cancels an unapplied change', () => {
+    const store = configureStore({ reducer: { data, midi, qasm, quantum, synthesis, patching, project } });
+    store.dispatch(addQubit());
+    const second = store.getState().quantum.program.qubits[1].id;
+    store.dispatch(addGate({ gate: 'Ry', target: 'q0', angle: Math.PI / 2 }));
+    store.dispatch(addGate({ gate: 'H', target: 'q0' }));
+    const gates = store.getState().quantum.program.gates;
+    const view = render(<Provider store={store}><Workbench /></Provider>);
+    fireEvent.click(view.getByText('量子电路', { selector: '.wb-nav span' }));
+    fireEvent.click(view.getByLabelText('从电路图编辑门 1'));
+    expect(view.getByLabelText('量子门角度')).toHaveValue(90);
+    fireEvent.change(view.getByLabelText('量子门角度'), { target: { value: '' } });
+    expect(view.getByText('应用修改', { selector: 'button' })).toBeDisabled();
+    fireEvent.change(view.getByLabelText('量子门角度'), { target: { value: '180' } });
+    fireEvent.change(view.getByLabelText('目标量子比特'), { target: { value: second } });
+    fireEvent.click(view.getByText('应用修改', { selector: 'button' }));
+    expect(store.getState().quantum.program.gates).toEqual([
+        { ...gates[0], target: second, angle: Math.PI }, gates[1],
+    ]);
+    fireEvent.click(view.getByLabelText('编辑门 1'));
+    fireEvent.change(view.getByLabelText('量子门'), { target: { value: 'X' } });
+    fireEvent.click(view.getByText('取消修改', { selector: 'button' }));
+    expect(store.getState().quantum.program.gates[0].gate).toBe('Ry');
+});
+
+test('filters mappings by the selected qubit and reverses only the range of the chosen parameter', () => {
+    const store = configureStore({ reducer: { data, midi, qasm, quantum, synthesis, patching, project } });
+    store.dispatch(addQubit());
+    const second = store.getState().quantum.program.qubits[1].id;
+    const view = render(<Provider store={store}><Workbench /></Provider>);
+    const amp = () => store.getState().synthesis.params.xParams.find(param => param.id === 'amp')!.values;
+    const before = [...amp()];
+    fireEvent.click(view.getByText('映射', { selector: '.wb-nav span' }));
+    fireEvent.change(view.getByLabelText('增益来源'), { target: { value: second + ':z' } });
+    fireEvent.click(view.getByLabelText('快速选择量子比特 q1'));
+    fireEvent.click(view.getByText('仅当前球', { selector: 'button' }));
+    expect(view.queryByLabelText('音符来源')).not.toBeInTheDocument();
+    expect(view.getByLabelText('增益来源读数')).toHaveAttribute('value', '1');
+    fireEvent.click(view.getByLabelText('反转增益范围'));
+    expect(amp()).toEqual([before[1], before[0]]);
+    expect(store.getState().patching).toContainEqual({ param: 'amp', qubit: second, component: 'z' });
+    fireEvent.click(view.getByText('仅当前球', { selector: 'button' }));
+    expect(view.getByLabelText('音符来源')).toBeInTheDocument();
 });

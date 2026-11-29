@@ -112,6 +112,12 @@ export const synthesisSlice = createSlice({
                 valuesI >= param.values.length || !Number.isFinite(value)) return;
             param.values[valuesI] = Math.max(0, Math.min(1, value));
         },
+        reverseParamRange: (state, { payload }: PayloadAction<string>) => {
+            const param = [...state.params.xParams, ...state.params.yParams, ...state.params.zParams]
+                .find(item => item.id === payload);
+            if (param?.values.length !== 2 || param.values[0] === param.values[1]) return;
+            param.values = [param.values[1], param.values[0]];
+        },
         toggleSelectedParam: (state, action: PayloadAction<string>) => {
             const id = action.payload
             const params = [...Object.values(state.params).flat()];
@@ -255,6 +261,7 @@ export const getState = (state: RootState) : SynthesisState => {
 export const { 
     setSynth,
     setParam,
+    reverseParamRange,
     setQubit,
     setQubitAxis,
     incrementQubitBy,

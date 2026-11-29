@@ -10,7 +10,7 @@ import { getQuantumControlOutput, QuantumState } from '../quantum/quantumSlice';
 import type { RootState } from '../app/store';
 import type { SynthesisState } from './synthesisSlice';
 import {
-    collapseSynth, loadState, play, setParam, setQubit, setQubitAxis,
+    collapseSynth, loadState, play, setParam, reverseParamRange, setQubit, setQubitAxis,
     setRandomisedParams, setSample, setSampleError, setSynth, stop,
 } from './synthesisSlice';
 
@@ -72,7 +72,7 @@ export const audioMiddleware: Middleware<{}, AudioState> = ({ getState, dispatch
             sound.mutate(mapped());
         } else if (
             before !== state && [
-                setParam.type, setQubit.type, setQubitAxis.type, setRandomisedParams.type,
+                setParam.type, reverseParamRange.type, setQubit.type, setQubitAxis.type, setRandomisedParams.type,
             ].includes(action.type)
         ) {
             if (masterVolume) {

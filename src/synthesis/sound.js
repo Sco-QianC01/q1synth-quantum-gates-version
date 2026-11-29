@@ -1,6 +1,7 @@
 import { immediate, ToneAudioBuffer } from "tone"
 import { delay, reverb, resetEffects } from "./global"
 import { getSynthByType, formatMutationParams } from "./utils"
+import { publishSampleWaveform } from "./sampleWaveform"
 
 const sound = () => {
     let isPlaying = false
@@ -199,6 +200,8 @@ const sound = () => {
                 if (synthType === 'granular') releaseVoices()
                 buffer.dispose()
                 buffer = nextBuffer
+                const decoded = buffer.get?.()
+                if (decoded) publishSampleWaveform(url, decoded)
                 if (isPlaying && synthType === 'granular') {
                     const resume = pendingPlayback || (() => on(params))
                     pendingPlayback = null

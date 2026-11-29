@@ -179,6 +179,48 @@ const quantumSlice = createSlice({
             },
             prepare: (gate: Omit<QuantumOperation, 'id'>) => ({ payload: { ...gate, id: nanoid() } }),
         },
+        dropGate: {
+            reducer: (state, { payload }: PayloadAction<{
+                id: string; target: string; before?: string; newGate?: QuantumOperation;
+            }>) => {
+                const { id, target, before, newGate } = payload;
+                const gates = [...state.program.gates];
+                const from = gates.findIndex(gate => gate.id === id);
+                let to = before === undefined ? gates.length : gates.findIndex(gate => gate.id === before);
+                if (to < 0 || (newGate ? from >= 0 : from < 0)) return;
+                const original = newGate || gates[from];
+                if (!newGate) {
+                    if (from < to) to--;
+                    if (from === to && original.target === target) return;
+                    gates.splice(from, 1);
+                }
+                gates.splice(to, 0, { ...original, target });
+                if (!validateQuantumProgram({ ...state.program, gates })) return;
+                state.program.gates = gates;
+                clearProjection(state);
+            },
+            prepare: (placement: ({ id: string; target: string } | Omit<QuantumOperation, 'id'>) & { before?: string }) => {
+                const { before, ...gate } = placement;
+                if ('id' in gate) return { payload: { id: gate.id, target: gate.target, before } };
+                const newGate = { ...gate, id: nanoid() };
+                return { payload: { id: newGate.id, target: newGate.target, before, newGate } };
+            },
+        },
+        updateGate: (state, { payload }: PayloadAction<QuantumOperation>) => {
+            const index = state.program.gates.findIndex(gate => gate.id === payload?.id);
+            if (index < 0) return;
+            const previous = state.program.gates[index];
+            const { id, gate, target, control, angle } = payload;
+            if (gate === previous.gate && target === previous.target &&
+                control === previous.control && angle === previous.angle) return;
+            const operation = { id, gate, target,
+                ...(control !== undefined ? { control } : {}), ...(angle !== undefined ? { angle } : {}) };
+            const gates = [...state.program.gates];
+            gates[index] = operation;
+            if (!validateQuantumProgram({ ...state.program, gates })) return;
+            state.program.gates[index] = operation;
+            clearProjection(state);
+        },
         removeGate: (state, action: PayloadAction<string>) => {
             if (!state.program.gates.some(gate => gate.id === action.payload)) return;
             state.program.gates = state.program.gates.filter(gate => gate.id !== action.payload);
@@ -198,7 +240,7 @@ const quantumSlice = createSlice({
 });
 
 export const {
-    addQubit, removeQubit, setQubitAngle, addGate, removeGate, moveGate,
+    addQubit, removeQubit, setQubitAngle, addGate, dropGate, updateGate, removeGate, moveGate,
     setMeasurement, clearMeasurement, replaceProgram, setQubitRotation, rotateQubit,
     startMeasurement, advanceMeasurement, finishMeasurement, cancelMeasurement,
 } = quantumSlice.actions;

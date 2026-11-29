@@ -248,6 +248,24 @@ async function main() {
         assert.equal(await page.locator('.piano-key.held').count(), 1, 'Reset released the latched note');
         checks.latchedAfterResetPeak = await peak();
         assert.ok(checks.latchedAfterResetPeak > 0.001, 'Reset silenced the latched note');
+        await page.getByRole('button', { name: '映射', exact: true }).click();
+        await page.getByRole('button', { name: '演奏模式', exact: true }).click();
+        assert.equal(await page.getByRole('navigation', { name: '工作台' }).isVisible(), false);
+        assert.equal(await page.getByLabel('工程名称').isVisible(), false);
+        assert.equal(await page.locator('.piano-key.held').count(), 1);
+        await page.getByLabel('测量过渡秒数').fill('1.4');
+        await page.getByRole('button', { name: '测量 Z', exact: true }).click();
+        await page.getByLabel('取消测量', { exact: true }).waitFor();
+        checks.performMeasurementPeak = await peak();
+        assert.ok(checks.performMeasurementPeak > 0.001, 'The held note became silent in performance mode');
+        await page.keyboard.press('Escape');
+        await page.getByRole('heading', { name: '声音参数映射', exact: true }).waitFor();
+        assert.ok(await page.getByLabel('取消测量', { exact: true }).isVisible(), 'Exiting performance interrupted measurement');
+        await idle();
+        assert.equal(await page.locator('.piano-key.held').count(), 1);
+        checks.afterPerformPeak = await peak();
+        assert.ok(checks.afterPerformPeak > 0.001, 'The held note became silent after leaving performance mode');
+        await page.getByRole('button', { name: '量子比特', exact: true }).click();
         await page.getByLabel('全部停音', { exact: true }).click();
 
         await page.getByLabel('恢复电路输出', { exact: true }).click();
@@ -406,6 +424,27 @@ async function main() {
             assert.equal(pixels.length, 6, 'Six mounted spheres are required');
             assert.ok(pixels.every(value => value > 100), 'Each Bloch sphere must render');
             await page.screenshot({ path: path.join(directory, `layout-${width}.png`) });
+        }
+        for (const [width, height] of [[1440, 1000], [390, 844], [320, 844]]) {
+            await page.setViewportSize({ width, height });
+            const normalKeys = await page.locator('.piano').boundingBox();
+            await page.getByRole('button', { name: '演奏模式', exact: true }).click();
+            const keys = await page.locator('.piano').boundingBox();
+            assert.ok(keys.height > normalKeys.height && keys.y + keys.height <= height, 'Larger performance keys must fit in the viewport');
+            assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+            assert.equal(await page.locator('.bloch-stage').count(), 6);
+            assert.ok(await page.getByRole('button', { name: '测量 Z', exact: true }).isVisible());
+            if (width < 480) {
+                await page.waitForFunction(() => {
+                    const section = document.querySelector('.wb-content').getBoundingClientRect();
+                    const strip = document.querySelector('.qubit-strip').getBoundingClientRect();
+                    const sphere = document.querySelector('.bloch-overview-item.selected .bloch-stage').getBoundingClientRect();
+                    return sphere.top >= Math.max(section.top, strip.bottom) && sphere.bottom <= section.bottom;
+                }, null, { timeout: 3000 });
+            }
+            await page.screenshot({ path: path.join(directory, 'performance-' + width + '.png') });
+            await page.getByRole('button', { name: '退出演奏', exact: true }).click();
+            assert.ok(await page.getByRole('navigation', { name: '工作台' }).isVisible());
         }
         checks.midiTransport = 'Simulated raw MIDI messages into real Web Audio; physical device not tested';
         assert.deepEqual(errors, []);

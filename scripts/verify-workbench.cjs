@@ -234,6 +234,36 @@ async function main() {
         await presets.click();
         await page.setViewportSize({ width: 1440, height: 1000 });
         await page.route('https://tonejs.github.io/**', route => route.abort());
+        const tab = name => page.getByRole('button', { name, exact: true }).click();
+        const midi = data => page.evaluate(data => window.__midi(data), data);
+        const midiKey = page.locator('[data-midi-note="60"]');
+        const waitForNote = pressed => midiKey.and(page.locator('[aria-pressed="' + pressed + '"]')).waitFor();
+        const releasePeak = async () => {
+            let value = await peak();
+            for (let i = 0; value >= 0.001 && i < 7; i++) value = await peak();
+            return value;
+        };
+        const sourcePort = (qubit, component) => page.getByLabel(`从 q${qubit} ${component} 连接`, { exact: true });
+        const jack = name => page.getByLabel(`接入${name}`, { exact: true });
+        const gainSource = page.getByLabel('增益来源', { exact: true });
+        const setDryGain = async () => {
+            for (const [label, value] of [['增益范围 A', '0'], ['增益范围 B', '1'], ['混响范围 A', '0']]) {
+                await page.getByLabel(label, { exact: true }).evaluate((element, value) => {
+                    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(element, value);
+                    element.dispatchEvent(new Event('input', { bubbles: true }));
+                }, value);
+            }
+        };
+        const dragTo = async (from, to, fraction = 0.5, during) => {
+            await from.scrollIntoViewIfNeeded();
+            await to.scrollIntoViewIfNeeded();
+            const a = await from.boundingBox();
+            const b = await to.boundingBox();
+            await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+            await page.mouse.down();
+            await page.mouse.move(b.x + b.width * fraction, b.y + b.height / 2, { steps: 10 });
+            try { if (during) await during(); } finally { await page.mouse.up(); }
+        };
         checks.factoryPresets = [];
         for (const [name, engine, qubits] of [['玻璃脉冲', 'FM', 1], ['双星合鸣', '减法', 2], ['冷雾颗粒', '颗粒', 3]]) {
             await presets.click();
@@ -245,24 +275,70 @@ async function main() {
             assert.equal(await page.getByLabel('工程名称').inputValue(), name);
             assert.equal(await page.getByRole('button', { name: engine, exact: true }).getAttribute('aria-pressed'), 'true');
             assert.equal(await page.locator('.bloch-stage').count(), qubits);
-            await page.locator('h1').click();
-            await page.keyboard.down('z');
+            if (engine === 'FM') {
+                await presets.click();
+                await tab('存入当前');
+                await presets.click();
+            }
+            await midi([0x90, 60, 100]);
+            await waitForNote('true');
             let value = await peak();
             if (sample && value < 0.001) value = await peak();
             assert.ok(value > 0.001, name + ' is silent');
-            await page.keyboard.up('z');
-            await page.getByLabel('全部停音', { exact: true }).click();
-            await page.getByRole('button', { name: '测量 Z', exact: true }).click();
+            await midi([0xb0, 64, 64]);
+            await midi([0x80, 60, 0]);
+            await waitForNote('true');
+            const pedalPeak = await peak();
+            assert.ok(pedalPeak > 0.001, name + ' loses audio under the sustain pedal');
+            await midi([0xb0, 64, 63]);
+            await waitForNote('false');
+            const pedalReleasePeak = await releasePeak();
+            assert.ok(pedalReleasePeak < 0.001, name + ' keeps sounding after the pedal is released');
+            await tab('全部停音');
+
+            await tab('测量 Z');
             const measurementPeak = await peak();
             assert.ok(measurementPeak > 0.001, name + ' does not voice standalone measurements');
             await page.getByLabel('取消测量', { exact: true }).click();
-            await page.getByLabel('全部停音', { exact: true }).click();
-            checks.factoryPresets.push({ name, qubits, peak: value, measurementPeak });
-            if (engine === 'FM') {
-                await presets.click();
-                await page.getByRole('button', { name: '存入当前', exact: true }).click();
-                await presets.click();
-            }
+            await tab('全部停音');
+            await tab('持续音');
+            await midi([0x90, 60, 100]);
+            await waitForNote('true');
+            await midi([0x80, 60, 0]);
+            const latchedPeak = await peak();
+            assert.ok(latchedPeak > 0.001, name + ' loses the latched note');
+
+            await page.getByLabel('测后归零', { exact: true }).check();
+            await page.getByLabel('测量过渡秒数').fill('0.4');
+            await tab('测量 Z');
+            const heldMeasurementPeak = await peak();
+            assert.ok(heldMeasurementPeak > 0.001, name + ' is silent during measurement with a held note');
+            await page.getByRole('button', { name: '测量 Z', exact: true }).waitFor();
+            await waitForNote('true');
+
+            await tab('映射');
+            await setDryGain();
+            await dragTo(sourcePort(0, 'z'), jack('增益'));
+            const livePeak = await peak();
+            assert.ok(livePeak > 0.001, name + ' fails to voice the connected gain');
+            await dragTo(sourcePort(qubits - 1, 'P(1)'), jack('增益'));
+            const sourceLabel = await gainSource.locator('option:checked').innerText();
+            assert.equal(sourceLabel, 'q' + (qubits - 1) + ' · P(1)');
+            await page.waitForTimeout(220);
+            const mutedPeak = await peak();
+            assert.ok(mutedPeak < 0.001, name + ' does not mute the live voice: ' + mutedPeak);
+            await dragTo(sourcePort(0, 'z'), jack('增益'));
+            const restoredPeak = await peak();
+            assert.ok(restoredPeak > 0.001, name + ' fails to restore gain on a live voice');
+            await waitForNote('true');
+            await tab('持续音');
+            await waitForNote('false');
+            const latchReleasePeak = await releasePeak();
+            assert.ok(latchReleasePeak < 0.001, name + ' keeps sounding after disabling latch');
+            await tab('全部停音');
+            await tab('量子比特');
+            checks.factoryPresets.push({ name, qubits, peak: value, pedalPeak, pedalReleasePeak, latchedPeak, latchReleasePeak,
+                measurementPeak, heldMeasurementPeak, livePeak, mutedPeak, restoredPeak });
         }
         await page.reload();
         await presets.click();
@@ -270,6 +346,199 @@ async function main() {
         await page.getByRole('button', { name: '载入槽位', exact: true }).click();
         assert.equal(await page.getByLabel('工程名称').inputValue(), '玻璃脉冲');
         checks.presetRestoredAfterReload = true;
+
+        await presets.click();
+        await page.getByLabel('载入双星合鸣', { exact: true }).click();
+        await tab('量子电路');
+        const gateType = page.getByLabel('量子门', { exact: true });
+        await page.getByLabel('从电路图编辑门 1', { exact: true }).click();
+        assert.equal(await gateType.inputValue(), 'H');
+        await gateType.selectOption('X');
+        await tab('应用修改');
+        assert.equal(await page.getByLabel('编辑门 1', { exact: true }).innerText(), 'X');
+
+        await gateType.selectOption('Ry');
+        const target = page.getByLabel('目标量子比特', { exact: true });
+        const q1 = await target.locator('option').filter({ hasText: /^q1$/ }).getAttribute('value');
+        await target.selectOption(q1);
+        await page.getByLabel('量子门角度').fill('90');
+        await page.getByLabel('添加量子门', { exact: true }).click();
+        await page.setViewportSize({ width: 320, height: 844 });
+        await page.getByLabel('编辑门 3', { exact: true }).click();
+        await page.getByLabel('量子门角度').fill('180');
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+        await page.screenshot({ path: path.join(directory, 'gate-editor-320.png') });
+        await tab('应用修改');
+        await tab('量子比特');
+        checks.editedCircuit = await page.locator('.probability-list').innerText();
+        assert.match(checks.editedCircuit, /\|01⟩\s+100\.0%/);
+
+        await tab('映射');
+        await gainSource.selectOption(q1 + ':z');
+        // Measure the gain route with a dry signal so the preset's reverb tail cannot mask it.
+        await setDryGain();
+        await page.getByLabel('快速选择量子比特 q1', { exact: true }).click();
+        await tab('仅当前球');
+        assert.equal(await page.getByLabel('音符来源', { exact: true }).count(), 0);
+        assert.ok(Number(await page.getByLabel('增益来源读数', { exact: true }).getAttribute('value')) > 0.99);
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+        await page.screenshot({ path: path.join(directory, 'mapping-320.png') });
+        await page.locator('h1').click();
+        await page.keyboard.down('z');
+        checks.mappingBeforeReverse = await peak();
+        assert.ok(checks.mappingBeforeReverse > 0.001);
+        await page.getByLabel('反转增益范围', { exact: true }).click();
+        await page.waitForTimeout(180);
+        checks.mappingAfterReverse = await peak();
+        assert.ok(checks.mappingAfterReverse < 0.001, 'Dry signal after reversing gain: ' + checks.mappingAfterReverse);
+        assert.equal(await page.locator('.piano-key.held').count(), 1);
+        await page.keyboard.up('z');
+        await page.getByLabel('全部停音', { exact: true }).click();
+
+        await page.getByLabel('工程名称').fill('电路与映射验收');
+        await presets.click();
+        await page.getByLabel('自订槽位').selectOption('2');
+        await tab('存入当前');
+        await page.reload();
+        await presets.click();
+        await page.getByLabel('自订槽位').selectOption('2');
+        await tab('载入槽位');
+        assert.equal(await page.getByLabel('工程名称').inputValue(), '电路与映射验收');
+        assert.equal(await page.locator('.probability-list').innerText(), checks.editedCircuit);
+        await tab('映射');
+        assert.equal(await gainSource.inputValue(), q1 + ':z');
+        assert.equal(await page.getByLabel('增益范围 A', { exact: true }).inputValue(), '1');
+        assert.equal(await page.getByLabel('增益范围 B', { exact: true }).inputValue(), '0');
+        checks.editedPresetRestored = true;
+
+        await page.setViewportSize({ width: 1440, height: 1000 });
+        await presets.click();
+        await page.getByLabel('载入双星合鸣', { exact: true }).click();
+        await tab('量子电路');
+        const wire = i => page.locator('.circuit-wire').nth(i);
+        const cell = (row, column) => wire(row).locator(`[data-circuit-cell="${column}"]`);
+        const editor = i => page.getByLabel(`从电路图编辑门 ${i}`, { exact: true });
+        const gateOrder = () => page.locator('.gate-list-edit').allTextContents();
+        await gateType.selectOption('Ry');
+        await page.getByLabel('量子门角度').fill('180');
+        await dragTo(page.getByLabel('门库 Ry', { exact: true }), cell(1, 1), 0.2, async () => {
+            assert.equal(await cell(1, 1).getAttribute('data-drop-edge'), 'left');
+            await page.screenshot({ path: path.join(directory, 'circuit-drag.png') });
+        });
+        assert.deepEqual(await gateOrder(), ['H', 'Ry', 'CX']);
+        assert.equal(await wire(1).locator('.wire-gate').first().innerText(), 'Ry');
+        await dragTo(editor(2), wire(1).locator('.wire-end'));
+        assert.deepEqual(await gateOrder(), ['H', 'CX', 'Ry']);
+        await dragTo(editor(2), wire(0).locator('.wire-end'));
+        assert.deepEqual(await gateOrder(), ['H', 'CX', 'Ry']);
+        await dragTo(editor(1), cell(1, 0), 0.2);
+        assert.equal(await wire(1).locator('.wire-gate').first().innerText(), 'H');
+        await dragTo(editor(1), cell(0, 0), 0.2);
+        await editor(1).click();
+        await gateType.selectOption('X');
+        await tab('应用修改');
+        await editor(3).click();
+        assert.equal(await page.getByLabel('量子门角度').inputValue(), '180');
+        await tab('取消修改');
+        checks.draggedGateOrder = await gateOrder();
+        assert.deepEqual(checks.draggedGateOrder, ['X', 'CX', 'Ry']);
+        await tab('量子比特');
+        assert.match(await page.locator('.probability-list').innerText(), /\|01⟩\s+100\.0%/);
+        await tab('映射');
+        const q0Z = await gainSource.locator('option').filter({ hasText: /^q0 · z$/ }).getAttribute('value');
+        const q1Z = await gainSource.locator('option').filter({ hasText: /^q1 · z$/ }).getAttribute('value');
+        await dragTo(sourcePort(0, 'x'), jack('声像'), 0.5, async () => {
+            assert.equal(await page.locator('.patch-lead').count(), 1);
+            assert.equal(await jack('声像').locator('xpath=../..').getAttribute('data-drop-active'), 'true');
+            await page.screenshot({ path: path.join(directory, 'patch-drag.png') });
+        });
+        const panSource = page.getByLabel('声像来源', { exact: true });
+        const panValue = await panSource.locator('option').filter({ hasText: /^q0 · x$/ }).getAttribute('value');
+        assert.equal(await panSource.inputValue(), panValue);
+        await dragTo(sourcePort(1, 'z'), jack('增益'));
+        assert.equal(await gainSource.inputValue(), q1Z);
+        await setDryGain();
+        await page.locator('h1').click();
+        await page.keyboard.down('z');
+        checks.dragConnectedPeak = await peak();
+        assert.ok(checks.dragConnectedPeak > 0.001);
+        await dragTo(sourcePort(0, 'z'), jack('增益'));
+        assert.equal(await gainSource.inputValue(), q0Z);
+        await page.waitForTimeout(200);
+        checks.dragMutedPeak = await peak();
+        assert.ok(checks.dragMutedPeak < 0.001);
+        await dragTo(sourcePort(1, 'z'), jack('增益'));
+        checks.dragRestoredPeak = await peak();
+        assert.ok(checks.dragRestoredPeak > 0.001);
+        assert.equal(await page.locator('.piano-key.held').count(), 1);
+        await page.keyboard.up('z');
+        await page.getByLabel('全部停音', { exact: true }).click();
+        await sourcePort(0, 'y').click();
+        await page.keyboard.press('Escape');
+        assert.equal(await sourcePort(0, 'y').getAttribute('aria-pressed'), 'false');
+        assert.equal(await gainSource.inputValue(), q1Z);
+        await page.getByLabel('工程名称').fill('多球接线验收');
+        await page.getByLabel('保存工程', { exact: true }).click();
+        const projectJSON = await page.evaluate(() => localStorage.getItem('q1synth.project.v1'));
+        await presets.click();
+        await page.getByLabel('自订槽位').selectOption('3');
+        await tab('存入当前');
+        await page.reload();
+        assert.equal(await page.getByLabel('工程名称').inputValue(), '多球接线验收');
+        await tab('量子电路');
+        assert.deepEqual(await gateOrder(), checks.draggedGateOrder);
+        await tab('映射');
+        assert.equal(await panSource.inputValue(), panValue);
+        assert.equal(await gainSource.inputValue(), q1Z);
+        await presets.click();
+        await page.getByLabel('载入玻璃脉冲', { exact: true }).click();
+        await presets.click();
+        await page.getByLabel('自订槽位').selectOption('3');
+        await tab('载入槽位');
+        await page.getByLabel('保存工程', { exact: true }).click();
+        const reopened = await page.evaluate(() => localStorage.getItem('q1synth.project.v1'));
+        assert.deepEqual(JSON.parse(reopened), JSON.parse(projectJSON));
+        checks.draggedProjectAndPresetRestored = true;
+
+        const touch = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+        touch.on('pageerror', error => errors.push(error.message));
+        await touch.goto(page.url());
+        await touch.getByRole('button', { name: '预设', exact: true }).tap();
+        touch.on('dialog', dialog => dialog.accept());
+        await touch.getByLabel('载入双星合鸣', { exact: true }).tap();
+        await touch.getByRole('button', { name: '映射', exact: true }).tap();
+        await touch.getByLabel('快速选择量子比特 q1', { exact: true }).tap();
+        await touch.getByLabel('从 q1 z 连接', { exact: true }).tap();
+        await touch.getByLabel('接入增益', { exact: true }).tap();
+        assert.equal(await touch.getByLabel('增益来源', { exact: true }).inputValue(), q1Z);
+        assert.equal(await touch.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+        await touch.screenshot({ path: path.join(directory, 'patch-touch.png') });
+        await touch.getByRole('button', { name: '量子电路', exact: true }).tap();
+        await touch.getByLabel('量子门', { exact: true }).selectOption('Z');
+        for (let i = 0; i < 6; i++) await touch.getByLabel('添加量子门', { exact: true }).tap();
+        const scroll = touch.locator('.circuit-scroll');
+        const firstGate = touch.getByLabel('从电路图编辑门 1', { exact: true });
+        await scroll.scrollIntoViewIfNeeded();
+        await firstGate.scrollIntoViewIfNeeded();
+        const firstBox = await firstGate.boundingBox();
+        const boardBox = await scroll.boundingBox();
+        const client = await touch.context().newCDPSession(touch);
+        const y = firstBox.y + firstBox.height / 2;
+        await client.send('Input.dispatchTouchEvent', {
+            type: 'touchStart', touchPoints: [{ x: firstBox.x + firstBox.width / 2, y }],
+        });
+        await client.send('Input.dispatchTouchEvent', {
+            type: 'touchMove', touchPoints: [{ x: boardBox.x + boardBox.width - 8, y }],
+        });
+        await touch.waitForFunction(() => {
+            const board = document.querySelector('.circuit-scroll');
+            return board.scrollLeft > 0 && board.scrollLeft + board.clientWidth >= board.scrollWidth - 1;
+        }, null, { timeout: 5000 });
+        await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        assert.deepEqual(await touch.locator('.gate-list-edit').allTextContents(), ['CX', 'Z', 'Z', 'Z', 'Z', 'Z', 'Z', 'H']);
+        await touch.close();
+        checks.touchPatch = true;
+        checks.touchCircuitScroll = true;
         assert.deepEqual(errors, []);
         checks.errors = errors;
         fs.writeFileSync(path.join(directory, 'checks.json'), JSON.stringify(checks, null, 2));
