@@ -49,6 +49,24 @@ async function main() {
         };
         return dbAt(2 * 261.626) - dbAt(261.626);
     });
+    const spectralCentroid = () => page.evaluate(async () => {
+        const meter = window.__meters.find(node => node.context.state === 'running');
+        const db = new Float32Array(meter.frequencyBinCount);
+        let weighted = 0;
+        let energy = 0;
+        for (let frame = 0; frame < 8; frame++) {
+            await new Promise(resolve => setTimeout(resolve, 40));
+            meter.getFloatFrequencyData(db);
+            for (let bin = 1; bin < db.length; bin++) {
+                const frequency = bin * meter.context.sampleRate / meter.fftSize;
+                if (frequency < 50 || frequency > 8000) continue;
+                const power = 10 ** (db[bin] / 10);
+                weighted += frequency * power;
+                energy += power;
+            }
+        }
+        return weighted / energy;
+    });
     const button = name => page.getByRole('button', { name, exact: true });
     const field = name => page.getByLabel(name, { exact: true });
     const setRange = (name, value) => field(name).evaluate((input, value) => {
@@ -197,6 +215,63 @@ async function main() {
             await button('全部停音').click();
             checks.presets.push({ name, played, measurement });
         }
+        checks.granular = [];
+        for (const [name, sample] of [
+            ['冷雾颗粒', 'IBM_Refrigerators.wav'],
+            ['细雾颗粒', 'IBM_Refrigerators.wav'],
+            ['深湾冷雾', 'IBM_Refrigerators.wav'],
+            ['弦雾漂移', 'Soft_String.wav'],
+            ['碎冰回声', 'IBM_Refrigerators.wav'],
+        ]) {
+            await openPreset(name);
+            await wave.waitFor();
+            assert.equal(await button('颗粒').getAttribute('aria-pressed'), 'true');
+            assert.equal(await picker.locator('option:checked').innerText(), sample);
+            await button('持续音').click();
+            await pianoOn();
+            await pianoOff();
+            await page.waitForTimeout(700);
+            assert.equal(await page.locator('.piano-key.held').count(), 1);
+            const peak = await readPeak();
+            assert.ok(peak > 0.003 && peak < 0.96, name + ' held-note level is outside headroom: ' + peak);
+            const centroid = await spectralCentroid();
+            assert.ok(Number.isFinite(centroid) && centroid > 50, name + ' has no measurable spectrum');
+            await button('全部停音').click();
+            await page.waitForTimeout(120);
+            assert.ok(await readPeak() < 0.001, name + ' kept sounding after all notes off');
+            await button('测量 Z').click();
+            await page.waitForTimeout(620);
+            const measurement = await readPeak();
+            assert.ok(measurement > 0.003, name + ' did not voice measurement: ' + measurement);
+            await field('取消测量').click();
+            await button('全部停音').click();
+            checks.granular.push({ name, sample, peak, centroid, measurement });
+        }
+        assert.ok(checks.granular[2].centroid < checks.granular[1].centroid,
+            'The deep and fine granular spectra are out of order: ' +
+            checks.granular.map(({ name, centroid }) => name + ' ' + Math.round(centroid) + ' Hz').join(', '));
+        await openPreset('弦雾漂移');
+        await wave.waitFor();
+        await setRange('循环起点', '0.32');
+        await writeSlot('4', '弦雾循环验收');
+        await readSlot('4');
+        await wave.waitFor();
+        assert.equal(await field('工程名称').inputValue(), '弦雾循环验收');
+        assert.equal(await field('循环起点').inputValue(), '0.32');
+        assert.equal(await field('速率来源').inputValue(), 'q0:p1');
+        assert.equal(await picker.locator('option:checked').innerText(), 'Soft_String.wav');
+        await pianoOn();
+        await page.waitForTimeout(630);
+        checks.granularReopened = await readPeak();
+        assert.ok(checks.granularReopened > 0.003);
+        await pianoOff();
+        await button('全部停音').click();
+        await button('预设').click();
+        const presetLibrary = page.getByRole('region', { name: '预设库' });
+        assert.equal(await presetLibrary.locator('.factory-preset').count(), 18);
+        await field('载入冷雾颗粒').scrollIntoViewIfNeeded();
+        await page.screenshot({ path: path.join(directory, 'granular-presets.png') });
+        await button('预设').click();
         await openPreset('绒面弦波');
         for (const width of [390, 320]) {
             await page.setViewportSize({ width, height: 844 });

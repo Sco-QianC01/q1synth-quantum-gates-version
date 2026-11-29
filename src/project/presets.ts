@@ -22,6 +22,14 @@ const qubit = (id: string, theta = 0, phi = 0) => ({ id, theta, phi, lambda: 0 }
 const glassBell = '/samples/Glass_Bell.wav';
 const softString = '/samples/Soft_String.wav';
 const harmonicRatio = (value: number) => Math.min(1, Math.max(0, (value - 0.25) / 9.75));
+const fogCircuit: QuantumProgram = {
+    qubits: ['q0', 'q1', 'q2'].map(id => qubit(id)),
+    gates: [
+        { id: 'ghz-h', gate: 'H', target: 'q0' },
+        { id: 'ghz-cx1', gate: 'CX', control: 'q0', target: 'q1' },
+        { id: 'ghz-cx2', gate: 'CX', control: 'q0', target: 'q2' },
+    ],
+};
 
 export const factoryPresets: FactoryPreset[] = [
     {
@@ -56,14 +64,7 @@ export const factoryPresets: FactoryPreset[] = [
     },
     {
         name: '冷雾颗粒', description: '颗粒 · 三量子比特', synth: 'granular',
-        program: {
-            qubits: ['q0', 'q1', 'q2'].map(id => qubit(id)),
-            gates: [
-                { id: 'ghz-h', gate: 'H', target: 'q0' },
-                { id: 'ghz-cx1', gate: 'CX', control: 'q0', target: 'q1' },
-                { id: 'ghz-cx2', gate: 'CX', control: 'q0', target: 'q2' },
-            ],
-        },
+        program: fogCircuit,
         routes: [
             { param: 'rate', qubit: 'q0', component: 'p1' },
             { param: 'size', qubit: 'q1', component: 'p1' },
@@ -72,6 +73,71 @@ export const factoryPresets: FactoryPreset[] = [
         values: { a: [0.16], d: [0.28], s: [0.6], r: [0.33], rate: [0.09, 0.32],
             size: [0.1, 0.36], overlap: [0.25, 0.25], pan: [0.2, 0.8], reverb: [0.22, 0.22] },
         measureTime: 2.8,
+        sampleSource: bundledSample,
+    },
+    {
+        name: '细雾颗粒', description: '颗粒 · 细密柔亮', synth: 'granular',
+        program: fogCircuit,
+        routes: [
+            { param: 'rate', qubit: 'q0', component: 'p1' },
+            { param: 'size', qubit: 'q1', component: 'p1' },
+            { param: 'pan', qubit: 'q2', component: 'x' },
+            { param: 'hicut', qubit: 'q2', component: 'z' },
+        ],
+        values: { begin: [0.12, 0.12], end: [0.83, 0.83], amp: [0.67, 0.67],
+            a: [0.2], d: [0.34], s: [0.71], r: [0.39], rate: [0.11, 0.25],
+            size: [0.14, 0.24], overlap: [0.12, 0.12], pan: [0.30, 0.70],
+            hicut: [0.30, 0.66], reverb: [0.31, 0.31] },
+        measureTime: 3.0,
+        sampleSource: bundledSample,
+    },
+    {
+        name: '深湾冷雾', description: '颗粒 · 暗色低音', synth: 'granular',
+        program: {
+            qubits: [qubit('q0'), qubit('q1')],
+            gates: [{ id: 'deep-h', gate: 'H', target: 'q0' }, { id: 'deep-cx', gate: 'CX', control: 'q0', target: 'q1' }],
+        },
+        routes: [
+            { param: 'rate', qubit: 'q0', component: 'p1' },
+            { param: 'size', qubit: 'q1', component: 'p1' },
+            { param: 'pan', qubit: 'q1', component: 'z' },
+        ],
+        values: { begin: [0.24, 0.24], end: [0.78, 0.78], amp: [0.72, 0.72], oct: [0.25, 0.25],
+            a: [0.23], d: [0.48], s: [0.76], r: [0.43], rate: [0.02, 0.12],
+            size: [0.43, 0.66], overlap: [0.31, 0.31], pan: [0.33, 0.67],
+            hicut: [0.09, 0.09], locut: [0.009, 0.009], reverb: [0.29, 0.29] },
+        measureTime: 3.4,
+        sampleSource: bundledSample,
+    },
+    {
+        name: '弦雾漂移', description: '颗粒 · 柔弦长音', synth: 'granular',
+        program: { qubits: [qubit('q0', Math.PI / 2, Math.PI / 3), qubit('q1', Math.PI / 3)], gates: [] },
+        routes: [
+            { param: 'rate', qubit: 'q0', component: 'p1' },
+            { param: 'size', qubit: 'q1', component: 'z' },
+            { param: 'pan', qubit: 'q1', component: 'x' },
+        ],
+        values: { begin: [0.25, 0.25], end: [0.75, 0.75], amp: [0.58, 0.58],
+            a: [0.25], d: [0.4], s: [0.7], r: [0.46], rate: [0.06, 0.19],
+            size: [0.27, 0.52], overlap: [0.23, 0.23], pan: [0.27, 0.73],
+            hicut: [0.25, 0.25], reverb: [0.36, 0.36] },
+        measureTime: 3.5,
+        sampleSource: softString,
+    },
+    {
+        name: '碎冰回声', description: '颗粒 · 短粒回响', synth: 'granular',
+        program: fogCircuit,
+        routes: [
+            { param: 'rate', qubit: 'q0', component: 'p1' },
+            { param: 'size', qubit: 'q1', component: 'p1' },
+            { param: 'pan', qubit: 'q2', component: 'z' },
+            { param: 'delay', qubit: 'q2', component: 'p1' },
+        ],
+        values: { begin: [0.05, 0.05], end: [0.55, 0.55], amp: [0.60, 0.60],
+            a: [0.10], d: [0.30], s: [0.59], r: [0.30], rate: [0.22, 0.38],
+            size: [0.08, 0.22], overlap: [0.04, 0.04], pan: [0.12, 0.88],
+            hicut: [0.68, 0.68], locut: [0.018, 0.018], reverb: [0.27, 0.27], delay: [0.13, 0.26] },
+        measureTime: 2.5,
         sampleSource: bundledSample,
     },
     {
