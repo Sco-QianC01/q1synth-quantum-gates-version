@@ -96,7 +96,7 @@ export default function Workbench() {
     const [editingGateId, setEditingGateId] = useState<string | null>(null);
     const [onlyActiveRoutes, setOnlyActiveRoutes] = useState(false);
     const [onlyCurrentCables, setOnlyCurrentCables] = useState(false);
-    const [allPerformanceParams, setAllPerformanceParams] = useState(false);
+    const [showFullControls, setShowFullControls] = useState(false);
     const [patchSource, setPatchSource] = useState<PatchLead | null>(null);
     const gateTools = useRef<HTMLDivElement>(null);
     const circuitScroll = useRef<HTMLDivElement>(null);
@@ -377,6 +377,7 @@ export default function Workbench() {
     const primaryParamIds = new Set([synthesis.synth === 'granular' ? 'bend' : 'n', ...synthesisParams[synthesis.synth].slice(0, 2).map(param => param.id),
         'bend', 'amp', 'pan', 'reverb', ...routes.map(route => route.param)]);
     const connecting = !!selectedSource || preview?.item.kind === 'patch';
+    const canDisconnect = Boolean(selectedSource?.from || (preview?.item.kind === 'patch' && preview.item.source.from));
     const visibleCable = selectedSource?.from && (!onlyCurrentCables || selectedSource.qubit === active.id)
         ? selectedSource : null;
     const focusCable = ({ param, qubit, component }: Route) => {
@@ -385,31 +386,37 @@ export default function Workbench() {
         jack?.focus({ preventScroll: true });
         setPatchSource(selectedSource?.from === param ? null : { from: param, qubit, component });
     };
-    const patchPorts = (qubit: string, wire: number, live = false) => <div className={`patch-ports${live ? ' sphere-ports' : ''}`} role="group" aria-label={`q${wire} 输出`}>
-        {components.map(component => {
-            const armed = !selectedSource?.from && selectedSource?.qubit === qubit && selectedSource.component === component;
-            const linked = routes.some(route => route.qubit === qubit && route.component === component);
-            return <button type="button" key={component} className="patch-port"
-                data-component={component} data-connected={linked} aria-pressed={armed}
-                data-output-qubit={qubit}
-                data-cable-wire={live ? wire : undefined}
-                data-cable-active={(live && visibleCable?.qubit === qubit &&
-                    visibleCable.component === component) || undefined}
-                data-drop-active={(hovered?.kind === 'patch-output' && hovered.output.qubit === qubit &&
-                    hovered.output.component === component) || undefined}
-                aria-label={`从 q${wire} ${labelComponent(component)} 连接`}
-                title={component === 'gesture' ? '旋转角度，0° 到 180°' : undefined}
-                onPointerDown={event => drag.start(event, { kind: 'patch', source: { qubit, component } })}
-                onClick={() => {
-                    if (selectedSource?.from) connectSource({ qubit, component }, selectedSource.from);
-                    else setPatchSource(armed ? null : { qubit, component });
-                }}>
-                {labelComponent(component)}</button>;
-        })}
-    </div>;
+    const patchPorts = (qubit: string, wire: number, live = false) => {
+        const compact = live && !showFullControls;
+        const wired = routes.filter(route => route.qubit === qubit).map(route => route.component);
+        const defaultPorts: readonly Component[] = wired.length ? wired : ['x', 'y', 'z'];
+        const visible = components.filter(component => !compact || defaultPorts.includes(component));
+        return <div className={`patch-ports${live ? ' sphere-ports' : ''}${compact ? ' sphere-ports--compact' : ''}`}
+            role="group" aria-label={`q${wire} 输出`}>
+            {visible.map(component => {
+                const armed = !selectedSource?.from && selectedSource?.qubit === qubit && selectedSource.component === component;
+                return <button type="button" key={component} className="patch-port"
+                    data-component={component} data-connected={wired.includes(component)} aria-pressed={armed}
+                    data-output-qubit={qubit}
+                    data-cable-wire={live ? wire : undefined}
+                    data-cable-active={(live && visibleCable?.qubit === qubit &&
+                        visibleCable.component === component) || undefined}
+                    data-drop-active={(hovered?.kind === 'patch-output' && hovered.output.qubit === qubit &&
+                        hovered.output.component === component) || undefined}
+                    aria-label={`从 q${wire} ${labelComponent(component)} 连接`}
+                    title={component === 'gesture' ? '旋转角度，0° 到 180°' : undefined}
+                    onPointerDown={event => drag.start(event, { kind: 'patch', source: { qubit, component } })}
+                    onClick={() => {
+                        if (selectedSource?.from) connectSource({ qubit, component }, selectedSource.from);
+                        else setPatchSource(armed ? null : { qubit, component });
+                    }}>
+                    {labelComponent(component)}</button>;
+            })}
+        </div>;
+    };
     const patchRows = (compact: boolean, selectedOnly = false, jacks = false, group?: Param[]) => {
         const live = compact && jacks;
-        const visible = params.filter(param => (!compact || allPerformanceParams || primaryParamIds.has(param.id)) &&
+        const visible = params.filter(param => (!compact || showFullControls || primaryParamIds.has(param.id)) &&
             (!group || group.some(item => item.id === param.id)) &&
             (!selectedOnly || routes.some(route => route.param === param.id && route.qubit === active.id)));
         return <div className={`route-table ${compact ? 'compact' : ''}`}>
@@ -607,10 +614,13 @@ export default function Workbench() {
                                         <button type="button" className="patch-disconnect" data-patch-disconnect
                                             data-drop-active={hovered?.kind === 'patch-disconnect' || undefined}
                                             aria-label="断开线缆" title="将线缆拖到这里断开"
-                                            aria-disabled={!selectedSource?.from && !(preview?.item.kind === 'patch' && preview.item.source.from)}
+                                            aria-disabled={!canDisconnect} tabIndex={canDisconnect ? 0 : -1}
                                             onClick={() => { if (selectedSource?.from) disconnectCable(selectedSource); }}>断开</button>
-                                        <button type="button" aria-pressed={allPerformanceParams}
-                                            onClick={() => setAllPerformanceParams(!allPerformanceParams)}>全部参数</button>
+                                        <button type="button" aria-pressed={showFullControls} title="显示全部声音参数和量子球输出端子"
+                                            onClick={() => {
+                                                setShowFullControls(!showFullControls);
+                                                if (showFullControls && !selectedSource?.from) setPatchSource(null);
+                                            }}>完整控制</button>
                                         <button type="button" aria-pressed={onlyCurrentCables} title="只显示当前球的线缆"
                                             onClick={() => setOnlyCurrentCables(!onlyCurrentCables)}>只看当前球</button>
                                     </div></header>
@@ -670,14 +680,14 @@ export default function Workbench() {
                                                     params.find(param => param.id === route.param)?.type}
                                             </span>)}
                                         </div>}
-                                        <div className="vector-values">{(['x', 'y', 'z', 'radius'] as const).map(axis =>
-                                            <span key={axis}><b>{axis === 'radius' ? 'r' : axis}</b>{qubitVector[axis].toFixed(3)}</span>)}</div>
+                                        {(!performing || showFullControls) && <div className="vector-values">{(['x', 'y', 'z', 'radius'] as const).map(axis =>
+                                            <span key={axis}><b>{axis === 'radius' ? 'r' : axis}</b>{qubitVector[axis].toFixed(3)}</span>)}</div>}
                                     </article>;
                                 })}
                             </div>
                         </section>
                         <PatchCables board={patchBoard} routes={routes}
-                            layoutKey={`${synthesis.synth}:${program.qubits.length}:${allPerformanceParams}`}
+                            layoutKey={`${synthesis.synth}:${program.qubits.length}:${showFullControls}:${performing}`}
                             onlyQubit={onlyCurrentCables ? active.id : undefined} selected={visibleCable?.from}
                             lifted={preview?.item.kind === 'patch' ? preview.item.source.from : undefined}
                             onSelect={focusCable} onGrab={(event, route, origin) =>

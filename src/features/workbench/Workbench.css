@@ -126,6 +126,7 @@
 .performance-patch-tools header button { min-height: 26px; padding: 3px 7px; font-size: 11px; }
 .performance-patch-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px; }
 .workbench .patch-disconnect { border: 1px dashed #85807d; color: var(--muted); }
+.workbench .patch-disconnect[aria-disabled="true"] { opacity: 0; pointer-events: none; }
 .workbench .patch-disconnect[aria-disabled="false"], .workbench .patch-disconnect[data-drop-active] { border-color: var(--coral); color: var(--coral); }
 .performance-patch .compact .route-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1px 8px; padding: 3px 0; }
 .performance-patch .route-row[data-cable-active] { background: #414b49; }
@@ -141,6 +142,8 @@
 .workbench .sphere-ports .patch-port {
     position: relative; z-index: 3; min-height: 24px; padding: 2px 0; color: var(--cable-color); --signal: var(--cable-color);
 }
+.sphere-ports.sphere-ports--compact { display: flex; flex-wrap: wrap; }
+.workbench .sphere-ports--compact .patch-port { min-width: 30px; padding-inline: 7px; }
 .workbench .sphere-ports .patch-port[aria-pressed="true"] { color: #252e2b; }
 .workbench .bloch-overview-item .bloch-qubit-select { color: var(--cable-color); }
 .performance-cables { position: absolute; inset: 0; z-index: 2; pointer-events: none; overflow: hidden; fill: none; stroke-linecap: round; stroke-linejoin: round; }
@@ -148,8 +151,8 @@
 .performance-cables g[data-dimmed] { opacity: .26; }
 .performance-cables g[data-lifted] { opacity: .18; }
 .performance-cable-shadow { stroke: #242727; stroke-width: 4.5; }
-.performance-cable-line { stroke: currentColor; stroke-width: 2; }
-.performance-cables g:is([data-selected], :hover) .performance-cable-line { stroke-width: 3; }
+.performance-cable-line { stroke: currentColor; stroke-width: 2; opacity: .8; }
+.performance-cables g:is([data-selected], :hover) .performance-cable-line { stroke-width: 3; opacity: 1; }
 .performance-cable-hit { stroke: transparent; stroke-width: 8; pointer-events: stroke; cursor: grab; touch-action: none; }
 .performance-range { grid-column: 1 / -1; }
 .performance-rail { position: relative; height: 26px; }

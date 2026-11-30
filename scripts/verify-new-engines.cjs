@@ -411,6 +411,15 @@ async function main() {
         const livePatch = page.getByRole('region', { name: '演奏接线' });
         await livePatch.waitFor();
         assert.equal(await page.getByRole('navigation', { name: '工作台' }).isVisible(), false);
+        const fullControls = livePatch.getByRole('button', { name: '完整控制', exact: true });
+        const ports = page.locator('[data-cable-wire]');
+        const readouts = page.locator('.state-view .vector-values');
+        const compactPortCount = await ports.count();
+        assert.ok(compactPortCount > 0 && compactPortCount < 27);
+        assert.equal(await page.locator('[data-cable-wire][data-connected="false"]').count(), 0);
+        assert.equal(await readouts.count(), 0);
+        assert.equal(await livePatch.getByRole('button', { name: '断开线缆', exact: true }).evaluate(button =>
+            getComputedStyle(button).opacity), '0');
         await button('持续音').click();
         await pianoOn();
         await pianoOff();
@@ -570,8 +579,15 @@ async function main() {
         await target.click();
         assert.equal(await source.inputValue(), 'q2:gesture');
         live.tapped = await heldSound();
-        await livePatch.getByRole('button', { name: '全部参数', exact: true }).click();
+        await fullControls.click();
+        assert.equal(await ports.count(), 27);
+        assert.equal(await readouts.count(), 3);
         assert.ok(await livePatch.getByLabel('高切来源', { exact: true }).count());
+        live.expanded = await heldSound();
+        await fullControls.click();
+        assert.equal(await readouts.count(), 0);
+        assert.ok(await ports.count() < 27);
+        live.collapsed = await heldSound();
         live.maxGrainGap = await page.evaluate(() => {
             const grains = window.__grains;
             window.__grains = null;
@@ -593,7 +609,6 @@ async function main() {
         }
         await page.setViewportSize({ width: 1440, height: 1000 });
         checks.performancePatch = live;
-        await livePatch.getByRole('button', { name: '全部参数', exact: true }).click();
         await page.locator('.performance-side').evaluate(panel => { panel.scrollTop = 0; });
         await page.screenshot({ path: path.join(directory, 'performance-patch.png') });
         await button('退出演奏').click();
