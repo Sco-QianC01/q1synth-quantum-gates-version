@@ -8,7 +8,7 @@ declare module 'quantum-circuit/dist/quantum-circuit.min.js' {
             wires: number | number[],
             options?: { params: { [name: string]: number } },
         ): void;
-        run(): void;
+        run(initialValues?: number[] | null, options?: { initialState: [number, number][] }): void;
         probabilities(): number[];
         angles(): {
             theta: number; phi: number; thetaDeg: number; phiDeg: number;

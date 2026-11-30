@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const checkBlochRender = require('./check-bloch-render.cjs');
 const { chromium } = require(process.argv[2] || 'playwright');
 
 async function main() {
@@ -59,12 +60,7 @@ async function main() {
         await font();
         checks.keyboardKeys = await page.locator('.piano-key').count();
         assert.equal(checks.keyboardKeys, 25);
-        checks.canvas = await page.locator('canvas').evaluate(canvas => {
-            const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
-            const pixels = new Uint8Array(canvas.width * canvas.height * 4);
-            gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
-            return { width: canvas.width, height: canvas.height, colored: pixels.filter((value, i) => i % 4 === 3 && value > 0).length };
-        });
+        [checks.canvas] = await page.locator('.bloch-stage canvas').evaluateAll(checkBlochRender);
         assert.ok(checks.canvas.colored > 100);
         await page.screenshot({ path: path.join(directory, 'desktop.png') });
         checks.performanceEnvelopes = await page.locator('.performance-envelopes input').count();
@@ -187,15 +183,9 @@ async function main() {
             assert.equal(checks[`overflow${width}`], false);
             const piano = await page.locator('.piano').boundingBox();
             assert.ok(piano.y >= 0 && piano.y + piano.height <= 844, 'Keyboard must remain visible on mobile');
-            const canvases = await page.locator('.bloch-stage canvas').evaluateAll(elements => elements.map(element => {
-                const gl = element.getContext('webgl2') || element.getContext('webgl');
-                if (!gl) return 0;
-                const pixels = new Uint8Array(element.width * element.height * 4);
-                gl.readPixels(0, 0, element.width, element.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
-                return pixels.filter((value, i) => i % 4 === 3 && value > 0).length;
-            }));
+            const canvases = await page.locator('.bloch-stage canvas').evaluateAll(checkBlochRender);
             assert.equal(canvases.length, 6, 'All six qubit spheres must remain mounted');
-            assert.ok(canvases.every(pixels => pixels > 100), 'Every mobile Bloch sphere must render');
+            assert.ok(canvases.every(({ colored }) => colored > 100), 'Every mobile Bloch sphere must render');
             await page.screenshot({ path: path.join(directory, `mobile-${width}.png`), fullPage: true });
         }
         await page.addInitScript(() => {

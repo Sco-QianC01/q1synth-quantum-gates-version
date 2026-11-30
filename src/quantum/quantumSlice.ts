@@ -2,7 +2,7 @@ import { createSelector, createSlice, nanoid, PayloadAction } from '@reduxjs/too
 import type { AppThunk } from '../app/store';
 import { validateQuantumProgram } from './model';
 import type { BlochVector, Rotation, QuantumOperation, QuantumProgram, QuantumQubit, QuantumResult } from './model';
-import { runCircuit, sampleCircuit } from './engine';
+import { runCircuit, runInteractiveCircuit, sampleCircuit } from './engine';
 import { identityRotation, interpolateBloch, interpolateRotation, multiplyRotations, normalizeRotation, relativeRotation } from './rotation';
 
 interface MeasurementTransition {
@@ -250,7 +250,7 @@ export const getQuantumOutput = createSelector(
     [getQuantumProgram, (state: QuantumSelectorState) => state.quantum?.measurement ?? null,
         (state: QuantumSelectorState) => state.quantum?.measuredRotations ?? initialState.measuredRotations],
     (program, measurement, measuredRotations): QuantumResult => {
-        if (!measurement) return runCircuit(program);
+        if (!measurement) return runInteractiveCircuit(program);
         const rotations = program.qubits.map(qubit =>
             relativeRotation(qubit.rotation || identityRotation, measuredRotations[qubit.id] || identityRotation));
         if (rotations.some(rotation => Math.hypot(...rotation.slice(0, 3)) > 0.00000001)) {

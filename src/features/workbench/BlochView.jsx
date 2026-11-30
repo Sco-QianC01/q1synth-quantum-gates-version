@@ -1,6 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { TrackballControls } from 'three/examples/jsm/controls/TrackballControls';
 import { blochCameraPosition, identityRotation } from '../../quantum/rotation';
 
 export default function BlochView({ vector, rotation = identityRotation, label, disabled = false, onRotate }) {
@@ -9,15 +8,15 @@ export default function BlochView({ vector, rotation = identityRotation, label, 
     const north = useRef(null);
     const south = useRef(null);
     const sceneRef = useRef(null);
-    const latest = useRef({ vector, rotation, disabled, onRotate });
-    latest.current = { vector, rotation, disabled, onRotate };
+    const latest = useRef({ disabled, onRotate });
+    latest.current = { disabled, onRotate };
     const [failed, setFailed] = useState(false);
 
-    useEffect(() => {
+    useLayoutEffect(() => {
         const element = host.current;
         let renderer;
         try {
-            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
         } catch {
             setFailed(true);
             return;
@@ -48,16 +47,24 @@ export default function BlochView({ vector, rotation = identityRotation, label, 
             const angle = i * Math.PI / 64;
             return new THREE.Vector3(Math.cos(angle), 0, Math.sin(angle));
         });
+        const gridVertices = [];
+        const addCircle = points => points.forEach((point, i) => {
+            const end = points[(i + 1) % points.length];
+            gridVertices.push(point.x, point.y, point.z, end.x, end.y, end.z);
+        });
         for (let i = 1; i < 12; i++) {
             const theta = i * Math.PI / 12;
             const points = circle.map(point => point.clone().multiplyScalar(Math.sin(theta)).setY(Math.cos(theta)));
-            grid.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(points), gridMaterial));
+            addCircle(points);
         }
         for (let i = 0; i < 12; i++) {
             const phi = i * Math.PI / 12;
             const points = circle.map(point => new THREE.Vector3(point.x * Math.cos(phi), point.z, point.x * Math.sin(phi)));
-            grid.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(points), gridMaterial));
+            addCircle(points);
         }
+        const gridGeometry = new THREE.BufferGeometry();
+        gridGeometry.setAttribute('position', new THREE.Float32BufferAttribute(gridVertices, 3));
+        grid.add(new THREE.LineSegments(gridGeometry, gridMaterial));
         const colors = [0xff887b, 0x66d1bb, 0xe67db7];
         colors.forEach((color, index) => {
             const ring = new THREE.Mesh(
@@ -98,110 +105,101 @@ export default function BlochView({ vector, rotation = identityRotation, label, 
         const trailColor = new THREE.Color(0xa8e1d4);
         const background = new THREE.Color(0x3b3b3b);
 
-        // A virtual camera supplies TrackballControls' rotation; the visible camera stays fixed.
-        const controlCamera = camera.clone();
-        const controls = new TrackballControls(controlCamera, renderer.domElement);
-        controls.enabled = !latest.current.disabled;
-        controls.noZoom = true;
-        controls.noPan = true;
-        controls.staticMoving = true;
-        controls.rotateSpeed = 1.25;
-        controls.keys = [];
-        let previousControl = new THREE.Quaternion();
+        const canvas = renderer.domElement;
+        const axis = new THREE.Vector3();
+        const delta = new THREE.Quaternion();
+        const pendingRotation = new THREE.Quaternion();
+        const sampleColor = new THREE.Color();
+        let drag = null;
         let frame = 0;
-        let dragging = false;
+        let drawing = false;
         let disposed = false;
-        let pendingRotation = new THREE.Quaternion();
         let hasPendingRotation = false;
         const render = () => renderer.render(scene, camera);
-        const refreshBounds = () => {
-            controls.handleResize();
-            const size = Math.max(1, Math.min(element.clientWidth, element.clientHeight) / 1.3);
-            controls.screen.left += (element.clientWidth - size) / 2;
-            controls.screen.top += (element.clientHeight - size) / 2;
-            controls.screen.width = size;
-            controls.screen.height = size;
+        const commitRotation = () => {
+            if (!hasPendingRotation) return;
+            const { x, y, z, w } = pendingRotation;
+            pendingRotation.identity();
+            hasPendingRotation = false;
+            if (!latest.current.disabled) latest.current.onRotate?.([x, -z, y, w]);
         };
         const tick = now => {
             frame = 0;
             if (disposed) return;
-            if (dragging && controls.enabled) controls.update();
-            if (hasPendingRotation && !latest.current.disabled) {
-                const delta = pendingRotation;
-                pendingRotation = new THREE.Quaternion();
-                hasPendingRotation = false;
-                latest.current.onRotate?.([delta.x, -delta.z, delta.y, delta.w]);
-            }
+            drawing = true;
+            commitRotation();
             while (history.length && now - history[0].time > 350) history.shift();
             history.forEach((sample, i) => {
                 sample.position.toArray(trailPositions, i * 3);
-                const strength = Math.max(0, 1 - (now - sample.time) / 350);
-                background.clone().lerp(trailColor, strength).toArray(trailColors, i * 3);
+                const strength = THREE.MathUtils.clamp(1 - (now - sample.time) / 350, 0, 1);
+                sampleColor.copy(background).lerp(trailColor, strength).toArray(trailColors, i * 3);
             });
             trailGeometry.setDrawRange(0, history.length);
             trailGeometry.attributes.position.needsUpdate = true;
             trailGeometry.attributes.color.needsUpdate = true;
             render();
-            if ((dragging || history.length) && !frame) frame = requestAnimationFrame(tick);
+            drawing = false;
+            if (history.length) schedule();
         };
         const schedule = () => {
-            if (!disposed && !frame) frame = requestAnimationFrame(tick);
+            if (!disposed && !drawing && !frame) frame = requestAnimationFrame(tick);
         };
-        const change = () => {
-            const orientation = camera.quaternion.clone().multiply(controlCamera.quaternion.clone().invert());
-            const delta = orientation.clone().multiply(previousControl.clone().invert()).normalize();
-            previousControl.copy(orientation);
-            if (!dragging || latest.current.disabled) return;
-            if (Math.hypot(delta.x, delta.y, delta.z) < 0.00000001) return;
-            // Compose all pointer samples, then commit once per display frame.
-            pendingRotation.premultiply(delta).normalize();
-            hasPendingRotation = true;
-            schedule();
-        };
-        const start = () => {
-            if (latest.current.disabled) return;
-            dragging = true;
+        const start = event => {
+            if (drag || latest.current.disabled || event.button !== 0) return;
+            canvas.setPointerCapture(event.pointerId);
+            const size = Math.max(1, Math.min(element.clientWidth, element.clientHeight));
+            drag = { id: event.pointerId, x: event.clientX, y: event.clientY, scale: 2.6 / size };
             halo.visible = true;
             stage.current?.setAttribute('data-dragging', 'true');
             schedule();
         };
-        const stop = () => {
-            if (!dragging) return;
-            controls.update();
-            dragging = false;
-            halo.visible = false;
-            stage.current?.removeAttribute('data-dragging');
-            schedule();
+        const move = event => {
+            if (drag?.id !== event.pointerId || latest.current.disabled) return;
+            const x = event.clientX - drag.x;
+            const y = event.clientY - drag.y;
+            drag.x = event.clientX;
+            drag.y = event.clientY;
+            if (!x && !y) return;
+            axis.set(y, x, 0).normalize().applyQuaternion(camera.quaternion);
+            delta.setFromAxisAngle(axis, Math.hypot(x, y) * drag.scale * (event.shiftKey ? 0.22 : 1.25));
+            pendingRotation.premultiply(delta).normalize();
+            hasPendingRotation = true;
         };
         const pointerMove = event => {
-            controls.rotateSpeed = event.shiftKey ? 0.22 : 1.25;
-            queueMicrotask(() => {
-                if (!disposed && dragging && controls.enabled) {
-                    controls.update();
-                    schedule();
-                }
-            });
+            if (drag?.id !== event.pointerId) return;
+            const samples = event.getCoalescedEvents?.();
+            if (samples?.length) samples.forEach(move);
+            else move(event);
+            if (hasPendingRotation) schedule();
+        };
+        const finish = () => {
+            if (!drag) return;
+            const { id } = drag;
+            drag = null;
+            halo.visible = false;
+            stage.current?.removeAttribute('data-dragging');
+            if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
+            schedule();
+        };
+        const stop = event => {
+            if (drag?.id !== event.pointerId) return;
+            move(event);
+            finish();
+            commitRotation();
         };
         const cancel = () => {
-            if (dragging) {
-                element.ownerDocument.dispatchEvent(new PointerEvent('pointerup', { pointerType: 'mouse' }));
-                stop();
-            }
+            finish();
             pendingRotation.identity();
             hasPendingRotation = false;
         };
-        const suspend = () => {
-            cancel();
-            controls.enabled = false;
+        const pointerCancel = event => {
+            if (drag?.id === event.pointerId) cancel();
         };
-        controls.addEventListener('change', change);
-        controls.addEventListener('start', start);
-        controls.addEventListener('end', stop);
-        renderer.domElement.addEventListener('pointerdown', refreshBounds, true);
-        renderer.domElement.addEventListener('touchstart', refreshBounds, true);
-        renderer.domElement.addEventListener('pointermove', pointerMove);
-        renderer.domElement.addEventListener('touchmove', pointerMove);
-        renderer.domElement.addEventListener('pointercancel', cancel);
+        canvas.addEventListener('pointerdown', start);
+        canvas.addEventListener('pointermove', pointerMove);
+        canvas.addEventListener('pointerup', stop);
+        canvas.addEventListener('pointercancel', pointerCancel);
+        canvas.addEventListener('lostpointercapture', pointerCancel);
         window.addEventListener('blur', cancel);
         const resize = () => {
             if (disposed) return;
@@ -213,7 +211,6 @@ export default function BlochView({ vector, rotation = identityRotation, label, 
             camera.top = 1.3 * Math.max(1 / aspect, 1);
             camera.bottom = -camera.top;
             camera.updateProjectionMatrix();
-            refreshBounds();
             [north.current, south.current].forEach((target, i) => {
                 if (!target) return;
                 const projected = new THREE.Vector3(0, i === 0 ? 1.15 : -1.15, 0).project(camera);
@@ -222,7 +219,7 @@ export default function BlochView({ vector, rotation = identityRotation, label, 
             });
             render();
         };
-        sceneRef.current = { camera, point, arrow, grid, halo, controls, history, schedule, suspend };
+        sceneRef.current = { camera, point, arrow, grid, halo, history, schedule, cancel };
         const observer = new ResizeObserver(resize);
         observer.observe(element);
         resize();
@@ -230,12 +227,11 @@ export default function BlochView({ vector, rotation = identityRotation, label, 
             disposed = true;
             cancelAnimationFrame(frame);
             observer.disconnect();
-            controls.dispose();
-            renderer.domElement.removeEventListener('pointerdown', refreshBounds, true);
-            renderer.domElement.removeEventListener('touchstart', refreshBounds, true);
-            renderer.domElement.removeEventListener('pointermove', pointerMove);
-            renderer.domElement.removeEventListener('touchmove', pointerMove);
-            renderer.domElement.removeEventListener('pointercancel', cancel);
+            canvas.removeEventListener('pointerdown', start);
+            canvas.removeEventListener('pointermove', pointerMove);
+            canvas.removeEventListener('pointerup', stop);
+            canvas.removeEventListener('pointercancel', pointerCancel);
+            canvas.removeEventListener('lostpointercapture', pointerCancel);
             window.removeEventListener('blur', cancel);
             sceneRef.current = null;
             const materials = new Set();
@@ -249,27 +245,28 @@ export default function BlochView({ vector, rotation = identityRotation, label, 
         };
     }, []);
 
-    useEffect(() => {
+    const { x, y, z } = vector;
+    const [qx, qy, qz, qw] = rotation;
+    useLayoutEffect(() => {
         const view = sceneRef.current;
         if (!view) return;
-        const position = new THREE.Vector3(vector.x, vector.z, -vector.y);
+        const position = new THREE.Vector3(x, z, -y);
         if (view.point.position.distanceTo(position) > 0.00001 && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
             if (view.history.length >= 96) view.history.shift();
             view.history.push({ position: position.clone(), time: performance.now() });
         }
         view.point.position.copy(position);
         view.halo.position.copy(position);
-        view.grid.quaternion.set(rotation[0], rotation[2], -rotation[1], rotation[3]);
-        const radius = position.length();
-        view.arrow.visible = radius > 0.00001;
+        view.grid.quaternion.set(qx, qz, -qy, qw);
+        const length = position.length();
+        view.arrow.visible = length > 0.00001;
         if (view.arrow.visible) {
             view.arrow.setDirection(position.clone().normalize());
-            view.arrow.setLength(radius, Math.min(0.08, radius / 3), Math.min(0.035, radius / 6));
+            view.arrow.setLength(length, Math.min(0.08, length / 3), Math.min(0.035, length / 6));
         }
-        if (disabled) view.suspend();
-        else view.controls.enabled = true;
+        if (disabled) view.cancel();
         view.schedule();
-    }, [vector, rotation, disabled]);
+    }, [x, y, z, qx, qy, qz, qw, disabled]);
 
     return <div ref={stage} className="bloch-stage" role="group" aria-roledescription="三维旋转控制" tabIndex={0} aria-disabled={disabled}
         data-rotation={rotation.join(',')}

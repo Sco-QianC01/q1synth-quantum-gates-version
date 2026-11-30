@@ -11,7 +11,7 @@ const gateNames: Record<QuantumGate, string> = {
     Rx: 'rx', Ry: 'ry', Rz: 'rz', CX: 'cx', CZ: 'cz', SWAP: 'swap',
 };
 
-function createCircuit(program: QuantumProgram): QuantumCircuit {
+function createCircuit(program: QuantumProgram, includeRotations = true): QuantumCircuit {
     if (!validateQuantumProgram(program)) {
         throw new Error('Invalid quantum program: expected 1..6 qubits, at most 128 gates, and valid IDs and angles.');
     }
@@ -36,18 +36,19 @@ function createCircuit(program: QuantumProgram): QuantumCircuit {
             } : undefined,
         );
     });
-    program.qubits.forEach((qubit, wire) => {
-        if (qubit.rotation) circuit.addGate('u3', program.gates.length + 1, wire, {
-            params: rotationToU3(qubit.rotation),
-        });
-    });
+    if (includeRotations) addRotations(circuit, program, program.gates.length + 1);
     circuit.run();
     return circuit;
 }
 
-export function runCircuit(program: QuantumProgram): QuantumResult {
-    const circuit = createCircuit(program);
-    const amplitudes = Array.from({ length: 2 ** program.qubits.length }, (_, index) => {
+function addRotations(circuit: QuantumCircuit, program: QuantumProgram, column: number) {
+    program.qubits.forEach((qubit, wire) => {
+        if (qubit.rotation) circuit.addGate('u3', column, wire, { params: rotationToU3(qubit.rotation) });
+    });
+}
+
+function readCircuit(circuit: QuantumCircuit, qubits: number): QuantumResult {
+    const amplitudes = Array.from({ length: 2 ** qubits }, (_, index) => {
         const amplitude = circuit.state[index];
         return { real: amplitude ? amplitude.re : 0, imaginary: amplitude ? amplitude.im : 0 };
     });
@@ -57,6 +58,37 @@ export function runCircuit(program: QuantumProgram): QuantumResult {
         marginalProbabilities: circuit.probabilities(),
         blochVectors: circuit.angles().map(({ x, y, z, radius }) => ({ x, y, z, radius })),
     };
+}
+
+export function runCircuit(program: QuantumProgram): QuantumResult {
+    return readCircuit(createCircuit(program), program.qubits.length);
+}
+
+// Redux preserves the gate list across drags. Reuse its output before the final local U3 gates.
+let interactiveBase: {
+    program: QuantumProgram;
+    result: QuantumResult;
+    initialState: [number, number][];
+} | undefined;
+
+export function runInteractiveCircuit(program: QuantumProgram): QuantumResult {
+    const previous = interactiveBase?.program;
+    if (!interactiveBase || !previous || previous.gates !== program.gates ||
+        previous.qubits.length !== program.qubits.length || program.qubits.some(({ id, theta, phi, lambda }, i) => {
+            const qubit = previous.qubits[i];
+            return qubit.id !== id || qubit.theta !== theta || qubit.phi !== phi || qubit.lambda !== lambda;
+        })) {
+        const result = readCircuit(createCircuit(program, false), program.qubits.length);
+        interactiveBase = {
+            program, result,
+            initialState: result.amplitudes.map(({ real, imaginary }) => [real, imaginary]),
+        };
+    }
+    if (!program.qubits.some(qubit => qubit.rotation)) return interactiveBase.result;
+    const circuit = new QuantumCircuit(program.qubits.length);
+    addRotations(circuit, program, 0);
+    circuit.run(null, { initialState: interactiveBase.initialState });
+    return readCircuit(circuit, program.qubits.length);
 }
 
 export function sampleCircuit(program: QuantumProgram): (0 | 1)[] {

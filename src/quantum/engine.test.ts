@@ -1,4 +1,4 @@
-import { runCircuit, sampleCircuit, validateQuantumProgram, QuantumProgram } from './engine';
+import { runCircuit, runInteractiveCircuit, sampleCircuit, validateQuantumProgram, QuantumProgram } from './engine';
 
 const qubits = (count: number) => Array.from({ length: count }, (_, index) => ({
     id: `q${index}`, theta: 0, phi: 0, lambda: 0,
@@ -6,6 +6,34 @@ const qubits = (count: number) => Array.from({ length: count }, (_, index) => ({
 
 const program = (count: number, gates: QuantumProgram['gates']): QuantumProgram => ({
     qubits: qubits(count), gates,
+});
+
+test('live rotations reuse the prepared circuit and match a complete simulation', () => {
+    const initial = program(6, [
+        { id: 'h', gate: 'H', target: 'q0' },
+        { id: 'cx', gate: 'CX', control: 'q0', target: 'q5' },
+        { id: 's', gate: 'S', target: 'q5' },
+    ]);
+    const base = runInteractiveCircuit(initial);
+    const rotate = (input: QuantumProgram): QuantumProgram => ({
+        ...input,
+        qubits: input.qubits.map((qubit, i) => i === 0 || i === 5
+            ? { ...qubit, rotation: [0.5, -0.5, 0.5, 0.5] } : qubit),
+    });
+    const prepared = { ...initial, qubits: initial.qubits.map((qubit, i) => i === 0 ? { ...qubit, theta: 0.7 } : qubit) };
+    const edited = { ...prepared, gates: [{ id: 'x', gate: 'X' as const, target: 'q2' }, ...prepared.gates] };
+    for (const input of [initial, prepared, edited]) {
+        const rotated = rotate(input);
+        const live = runInteractiveCircuit(rotated);
+        const full = runCircuit(rotated);
+        live.amplitudes.forEach(({ real, imaginary }, i) => {
+            expect(real).toBeCloseTo(full.amplitudes[i].real, 12);
+            expect(imaginary).toBeCloseTo(full.amplitudes[i].imaginary, 12);
+        });
+        expect(live.marginalProbabilities).toEqual(full.marginalProbabilities);
+        expect(live.blochVectors).toEqual(full.blochVectors);
+    }
+    expect(runInteractiveCircuit(initial)).toEqual(base);
 });
 
 test.each([1, 2, 6])('two H gates restore the initial state with %i qubits', count => {

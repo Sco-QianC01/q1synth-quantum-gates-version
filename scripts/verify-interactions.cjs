@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const checkBlochRender = require('./check-bloch-render.cjs');
 const { chromium } = require(process.argv[2] || 'playwright');
 
 async function main() {
@@ -414,15 +415,9 @@ async function main() {
                 assert.equal(checks[`lastSphere${width}`], true, 'Selecting q5 must keep its sphere, shortcuts and keyboard visible');
             }
             assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
-            const pixels = await page.locator('.bloch-stage canvas').evaluateAll(canvases => canvases.map(canvas => {
-                const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
-                if (!gl) return 0;
-                const data = new Uint8Array(canvas.width * canvas.height * 4);
-                gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, data);
-                return data.filter((value, i) => i % 4 === 3 && value > 0).length;
-            }));
+            const pixels = await page.locator('.bloch-stage canvas').evaluateAll(checkBlochRender);
             assert.equal(pixels.length, 6, 'Six mounted spheres are required');
-            assert.ok(pixels.every(value => value > 100), 'Each Bloch sphere must render');
+            assert.ok(pixels.every(({ colored }) => colored > 100), 'Each Bloch sphere must render');
             await page.screenshot({ path: path.join(directory, `layout-${width}.png`) });
         }
         for (const [width, height] of [[1440, 1000], [390, 844], [320, 844]]) {
