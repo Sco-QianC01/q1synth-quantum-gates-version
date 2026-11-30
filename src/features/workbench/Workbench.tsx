@@ -95,6 +95,7 @@ export default function Workbench() {
     const [angle, setAngle] = useState('90');
     const [editingGateId, setEditingGateId] = useState<string | null>(null);
     const [onlyActiveRoutes, setOnlyActiveRoutes] = useState(false);
+    const [onlyCurrentCables, setOnlyCurrentCables] = useState(false);
     const [allPerformanceParams, setAllPerformanceParams] = useState(false);
     const [patchSource, setPatchSource] = useState<PatchLead | null>(null);
     const gateTools = useRef<HTMLDivElement>(null);
@@ -376,6 +377,8 @@ export default function Workbench() {
     const primaryParamIds = new Set([synthesis.synth === 'granular' ? 'bend' : 'n', ...synthesisParams[synthesis.synth].slice(0, 2).map(param => param.id),
         'bend', 'amp', 'pan', 'reverb', ...routes.map(route => route.param)]);
     const connecting = !!selectedSource || preview?.item.kind === 'patch';
+    const visibleCable = selectedSource?.from && (!onlyCurrentCables || selectedSource.qubit === active.id)
+        ? selectedSource : null;
     const focusCable = ({ param, qubit, component }: Route) => {
         const jack = Array.from(patchBoard.current?.querySelectorAll<HTMLButtonElement>('[data-cable-input]') ?? [])
             .find(button => button.dataset.cableInput === param);
@@ -390,8 +393,8 @@ export default function Workbench() {
                 data-component={component} data-connected={linked} aria-pressed={armed}
                 data-output-qubit={qubit}
                 data-cable-wire={live ? wire : undefined}
-                data-cable-active={(live && selectedSource?.from && selectedSource.qubit === qubit &&
-                    selectedSource.component === component) ? true : undefined}
+                data-cable-active={(live && visibleCable?.qubit === qubit &&
+                    visibleCable.component === component) || undefined}
                 data-drop-active={(hovered?.kind === 'patch-output' && hovered.output.qubit === qubit &&
                     hovered.output.component === component) || undefined}
                 aria-label={`从 q${wire} ${labelComponent(component)} 连接`}
@@ -424,9 +427,9 @@ export default function Workbench() {
             const jack = jacks && <button type="button" className="patch-jack" aria-label={`接入${param.type}`}
                 title={`接入${param.type}`} data-connected={!!route} data-component={route?.component}
                 data-cable-input={live ? param.id : undefined}
-                data-cable-active={(live && selectedSource?.from === param.id) || undefined}
+                data-cable-active={(live && visibleCable?.from === param.id) || undefined}
                 style={live && route ? { color: cableColors[program.qubits.findIndex(qubit => qubit.id === route.qubit)] } : undefined}
-                aria-pressed={live && cable ? selectedSource?.from === param.id : undefined}
+                aria-pressed={live && cable ? visibleCable?.from === param.id : undefined}
                 aria-disabled={!connecting && !(live && cable)}
                 onPointerDown={event => {
                     if (live && cable && !selectedSource) drag.start(event, { kind: 'patch', source: cable });
@@ -444,7 +447,7 @@ export default function Workbench() {
             const reverse = route && <button type="button" className="reverse-range" aria-label={`反转${param.type}范围`} title="交换 A / B"
                 disabled={a === b} onClick={() => dispatch(reverseParamRange(param.id))}>⇄</button>;
             return <div className="route-row" key={param.id} data-patch-param={jacks ? param.id : undefined}
-                data-cable-active={(live && selectedSource?.from === param.id) || undefined}
+                data-cable-active={(live && visibleCable?.from === param.id) || undefined}
                 data-drop-active={(hovered?.kind === 'patch' && hovered.param === param.id) || undefined}>
                 <div className="route-name">{!live && jack}
                     <span>{param.type}</span><output aria-label={live ? `${param.type}当前值` : undefined}>{Number(output.toFixed(2))}</output>
@@ -608,6 +611,8 @@ export default function Workbench() {
                                             onClick={() => { if (selectedSource?.from) disconnectCable(selectedSource); }}>断开</button>
                                         <button type="button" aria-pressed={allPerformanceParams}
                                             onClick={() => setAllPerformanceParams(!allPerformanceParams)}>全部参数</button>
+                                        <button type="button" aria-pressed={onlyCurrentCables} title="只显示当前球的线缆"
+                                            onClick={() => setOnlyCurrentCables(!onlyCurrentCables)}>只看当前球</button>
                                     </div></header>
                                 </div>
                                 {patchRows(true, false, true)}
@@ -673,7 +678,8 @@ export default function Workbench() {
                         </section>
                         <PatchCables board={patchBoard} routes={routes}
                             layoutKey={`${synthesis.synth}:${program.qubits.length}:${allPerformanceParams}`}
-                            selected={selectedSource?.from} lifted={preview?.item.kind === 'patch' ? preview.item.source.from : undefined}
+                            onlyQubit={onlyCurrentCables ? active.id : undefined} selected={visibleCable?.from}
+                            lifted={preview?.item.kind === 'patch' ? preview.item.source.from : undefined}
                             onSelect={focusCable} onGrab={(event, route, origin) =>
                                 drag.start(event, { kind: 'patch', source: { qubit: route.qubit, component: route.component, from: route.param } }, origin)} />
                     </div>}

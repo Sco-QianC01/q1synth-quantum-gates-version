@@ -442,6 +442,16 @@ async function main() {
         assert.deepEqual(originalCables.map(item => item.source), ['q0', 'q1', 'q2']);
         assert.equal(new Set(originalCables.map(item => item.color)).size, 3);
         assert.ok(originalCables.every(item => item.visibility === 'visible' && item.error < 1), JSON.stringify(originalCables));
+        const laneSpacing = await page.locator('.performance-cable-hit:visible').evaluateAll(paths => {
+            const lanes = paths.map(path => {
+                const lane = path.getAttribute('d').match(/H [^ ]+ Q ([^ ]+) ([^\s]+)/);
+                const jack = path.closest('.qubits-view').querySelector('[data-cable-input="' + path.dataset.cableParam + '"]');
+                return { x: Number(lane[1]), y: Number(lane[2]), target: jack.getBoundingClientRect().top };
+            }).sort((a, b) => a.target - b.target);
+            return lanes.slice(1).map((lane, i) => ({ horizontal: lane.y - lanes[i].y, vertical: lane.x - lanes[i].x }));
+        });
+        assert.ok(laneSpacing.length >= 5 && laneSpacing.every(space => space.horizontal >= 3 && space.vertical >= 3),
+            'Parallel cable lanes overlap: ' + JSON.stringify(laneSpacing));
         const selectedPoint = await wirePoint(wire('amp'));
         await page.mouse.click(selectedPoint.x, selectedPoint.y);
         assert.equal(await outputPort('从 q2 拖动 连接').getAttribute('data-cable-active'), 'true');
@@ -457,13 +467,25 @@ async function main() {
             assert.equal(await page.locator('.piano-key.held').count(), 1);
             return { peak, pitch };
         };
-        const live = { initial: await heldSound(), originalCables };
+        const live = { initial: await heldSound(), originalCables, laneSpacing };
         await dragSphere(0, 0.2, 0);
         live.dragged = await heldSound();
         assert.ok(live.dragged.pitch > live.initial.pitch * 1.12, 'Dragging q0 did not bend the held pitch');
 
+        const onlyCurrent = livePatch.getByRole('button', { name: '只看当前球', exact: true });
+        const visibleSources = () => page.locator('.performance-cable-hit:visible')
+            .evaluateAll(paths => [...new Set(paths.map(path => path.dataset.cableQubit))].sort());
+        await onlyCurrent.click();
+        assert.equal(await onlyCurrent.getAttribute('aria-pressed'), 'true');
+        assert.deepEqual(await visibleSources(), ['q0']);
+        const pitchSource = livePatch.getByLabel('滑音（半音）来源', { exact: true });
         await dragSphere(1, 0.22, 0);
         await button('快速选择量子比特 q1').click();
+        assert.deepEqual(await visibleSources(), ['q1']);
+        assert.equal(await pitchSource.inputValue(), 'q0:gestureX');
+        live.filtered = await heldSound();
+        assert.ok(Math.abs(live.filtered.pitch - live.dragged.pitch) < 0.002,
+            'Hiding the q0 cable changed its modulation on the held note');
         const port = outputPort('从 q1 拖动 连接');
         const target = livePatch.getByRole('button', { name: '接入滑音（半音）', exact: true });
         const dragPatch = async (origin, destination) => {
@@ -489,6 +511,8 @@ async function main() {
         live.repatched = await heldSound();
         const beforeValue = await value.textContent();
         assert.ok(live.repatched.pitch < live.dragged.pitch * 0.85, 'Repatching did not reach the active voice');
+        await onlyCurrent.click();
+        assert.deepEqual(await visibleSources(), ['q0', 'q1', 'q2']);
 
         const adjustRange = async (name, position) => {
             const slider = livePatch.getByLabel(name, { exact: true });
@@ -554,6 +578,20 @@ async function main() {
             return Math.max(...grains.slice(1).map((grain, i) => grain.time - grains[i].time));
         });
         assert.ok(live.maxGrainGap > 0 && live.maxGrainGap < 0.18, 'Live edits interrupted grain scheduling');
+        live.narrowWidths = [];
+        for (const width of [390, 320]) {
+            await page.setViewportSize({ width, height: 844 });
+            await onlyCurrent.click();
+            assert.equal(await onlyCurrent.getAttribute('aria-pressed'), 'true');
+            assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+            assert.equal(await source.inputValue(), 'q2:gesture');
+            assert.ok(await readPeak() > 0.005);
+            assert.equal(await page.locator('.piano-key.held').count(), 1);
+            await onlyCurrent.click();
+            await button('复位旋转 q0').click();
+            live.narrowWidths.push(width);
+        }
+        await page.setViewportSize({ width: 1440, height: 1000 });
         checks.performancePatch = live;
         await livePatch.getByRole('button', { name: '全部参数', exact: true }).click();
         await page.locator('.performance-side').evaluate(panel => { panel.scrollTop = 0; });

@@ -13,8 +13,8 @@ function curve(from: Point, to: Point, laneX: number, laneY: number) {
     const across = Math.sign(laneX - from.x);
     const down = Math.sign(to.y - laneY);
     const into = Math.sign(to.x - laneX);
-    const r = Math.min(9, (from.y - laneY) / 2, Math.abs(laneX - from.x) / 3,
-        Math.abs(to.y - laneY) / 3, Math.abs(to.x - laneX));
+    const r = Math.max(0, Math.min(8, (from.y - laneY) / 2, Math.abs(laneX - from.x) / 3,
+        Math.abs(to.y - laneY) / 3, Math.abs(to.x - laneX)));
     return `M ${from.x} ${from.y} V ${laneY + r} Q ${from.x} ${laneY} ${from.x + across * r} ${laneY}
         H ${laneX - across * r} Q ${laneX} ${laneY} ${laneX} ${laneY + down * r}
         V ${to.y - down * r} Q ${laneX} ${to.y} ${laneX + into * r} ${to.y} H ${to.x}`;
@@ -24,13 +24,14 @@ interface Props {
     board: React.RefObject<HTMLDivElement>;
     routes: Routes;
     layoutKey: string;
+    onlyQubit?: string;
     selected?: string;
     lifted?: string;
     onGrab: (event: React.PointerEvent<SVGPathElement>, route: Route, origin: Point) => void;
     onSelect: (route: Route) => void;
 }
 
-export default function PatchCables({ board, routes, layoutKey, selected, lifted, onGrab, onSelect }: Props) {
+export default function PatchCables({ board, routes, layoutKey, onlyQubit, selected, lifted, onGrab, onSelect }: Props) {
     const [cables, setCables] = useState<Cable[]>([]);
     useEffect(() => {
         const view = board.current;
@@ -50,7 +51,7 @@ export default function PatchCables({ board, routes, layoutKey, selected, lifted
             const toolsBottom = tools.getBoundingClientRect().bottom;
             const stacked = sideBox.top >= gridBox.bottom - 1;
             const floor = Math.max(gridBox.top - viewBox.top + 2, 0);
-            const next = routes.flatMap((route, lane): Cable[] => {
+            const endpoints = routes.flatMap(route => {
                 const port = ports.find(element =>
                     element.dataset.outputQubit === route.qubit && element.dataset.component === route.component);
                 const jack = jacks.find(element => element.dataset.cableInput === route.param);
@@ -66,11 +67,20 @@ export default function PatchCables({ board, routes, layoutKey, selected, lifted
                 const from = { x: origin.x - viewBox.left, y: origin.y - viewBox.top };
                 const to = { x: target.left + target.width / 2 - viewBox.left, y: targetY - viewBox.top };
                 const cardTop = port.closest('.bloch-overview-item')!.getBoundingClientRect().top - viewBox.top;
-                const step = lane % 8;
-                const laneX = stacked ? viewBox.width - 3 - step * 2 : sideBox.right - viewBox.left + step * 2;
-                const laneY = Math.max(floor, cardTop - 4 - step * 2.5);
                 const color = cableColors[Number(port.dataset.cableWire)];
-                return [{ route, origin, color, visible, path: curve(from, to, laneX, laneY) }];
+                return [{ route, origin, color, visible, from, to, cardTop }];
+            });
+            const byTarget = endpoints.filter(cable => cable.visible).sort((a, b) => a.to.y - b.to.y);
+            const firstLane = stacked ? viewBox.width - 24 : sideBox.right - viewBox.left + 2;
+            const lastLane = stacked ? viewBox.width - 4 : gridBox.left - viewBox.left - 7;
+            const next = endpoints.map(cable => {
+                const lane = byTarget.length < 2 ? 0.5 : Math.max(0, byTarget.indexOf(cable)) / (byTarget.length - 1);
+                // Order the drops by their jacks. Reverse the top lane order when approaching from the left.
+                const laneX = firstLane + (lastLane - firstLane) * lane;
+                const top = Math.max(floor, cable.cardTop - 30);
+                const bottom = Math.max(top, cable.cardTop - 5);
+                const laneY = top + (bottom - top) * (stacked ? 1 - lane : lane);
+                return { ...cable, path: curve(cable.from, cable.to, laneX, laneY) };
             });
             setCables(next);
         };
@@ -95,6 +105,7 @@ export default function PatchCables({ board, routes, layoutKey, selected, lifted
     return <svg className="performance-cables" aria-hidden="true" width="100%" height="100%">
         {ordered.map(({ route, path, color, origin, visible }) => <g key={route.param} style={{ color }}
             data-occluded={!visible || undefined}
+            data-filtered={onlyQubit && route.qubit !== onlyQubit ? true : undefined}
             data-selected={route.param === selected || undefined}
             data-dimmed={selected && route.param !== selected ? true : undefined}
             data-lifted={route.param === lifted || undefined}>
