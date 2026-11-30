@@ -477,6 +477,43 @@ async function main() {
             return { peak, pitch };
         };
         const live = { initial: await heldSound(), originalCables, laneSpacing };
+
+        const horizontalDrag = async (positions, interval = 0) => {
+            await button('复位旋转 q0').click();
+            const sphere = page.locator('.bloch-stage').first();
+            await sphere.scrollIntoViewIfNeeded();
+            const box = await sphere.boundingBox();
+            const size = Math.min(box.width, box.height);
+            const x = box.x + box.width / 2, y = box.y + box.height / 2;
+            let pose = await sphere.getAttribute('data-rotation');
+            const angles = [];
+            await page.mouse.move(x, y);
+            await page.mouse.down();
+            for (const position of positions) {
+                if (interval) await page.waitForTimeout(interval);
+                await page.mouse.move(x + size * position, y);
+                await page.waitForFunction(before => document.querySelector('.bloch-stage').dataset.rotation !== before, pose);
+                pose = await sphere.getAttribute('data-rotation');
+                const [qx, qy, qz, qw] = pose.split(',').map(Number);
+                angles.push(Math.sign(qz) * 2 * Math.atan2(Math.hypot(qx, qy, qz), qw));
+            }
+            await page.mouse.up();
+            const releasedPose = await sphere.getAttribute('data-rotation');
+            const audio = await heldSound();
+            assert.equal(await sphere.getAttribute('data-rotation'), releasedPose, 'The sphere drifted after release');
+            return { angles, ...audio };
+        };
+        const slow = await horizontalDrag(Array.from({ length: 8 }, (_, i) => 0.065 * (i + 1) / 8), 35);
+        const fast = await horizontalDrag([0.065]);
+        const reversed = await horizontalDrag([0.065, -0.065]);
+        assert.ok(slow.angles.every((angle, i) => angle > (slow.angles[i - 1] ?? 0)), 'Slow samples should each move the sphere');
+        assert.ok(slow.angles.at(-1) < fast.angles[0] * 0.72 && fast.angles[0] > 0.17,
+            'The same travel should give finer control at low speed');
+        assert.ok(reversed.angles[0] > 0.17 && reversed.angles[1] < -0.17, 'A fast reversal should change direction immediately');
+        assert.ok(slow.pitch > live.initial.pitch && fast.pitch > slow.pitch * 1.01 &&
+            reversed.pitch < live.initial.pitch * 0.99, 'The held grains should follow slow, fast and reversed drags');
+        live.dragResponse = { slow, fast, reversed };
+        await button('复位旋转 q0').click();
         await dragSphere(0, 0.2, 0);
         live.dragged = await heldSound();
         assert.ok(live.dragged.pitch > live.initial.pitch * 1.12, 'Dragging q0 did not bend the held pitch');

@@ -101,7 +101,7 @@ async function main() {
         });
         const box = await page.locator('.bloch-stage').boundingBox();
         const center = box.x + box.width / 2;
-        for (let i = 0; i < 3; i++) {
+        for (let i = 0; i < 4; i++) {
             await page.mouse.move(center, box.y + 20);
             await page.mouse.down();
             await page.mouse.move(center, box.y + box.height - 20, { steps: 70 });

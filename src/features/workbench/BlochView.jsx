@@ -148,7 +148,7 @@ export default function BlochView({ vector, rotation = identityRotation, label, 
             if (drag || latest.current.disabled || event.button !== 0) return;
             canvas.setPointerCapture(event.pointerId);
             const size = Math.max(1, Math.min(element.clientWidth, element.clientHeight));
-            drag = { id: event.pointerId, x: event.clientX, y: event.clientY, scale: 2.6 / size };
+            drag = { id: event.pointerId, x: event.clientX, y: event.clientY, time: event.timeStamp, size };
             halo.visible = true;
             stage.current?.setAttribute('data-dragging', 'true');
             schedule();
@@ -157,11 +157,17 @@ export default function BlochView({ vector, rotation = identityRotation, label, 
             if (drag?.id !== event.pointerId || latest.current.disabled) return;
             const x = event.clientX - drag.x;
             const y = event.clientY - drag.y;
+            const elapsed = THREE.MathUtils.clamp(event.timeStamp - drag.time, 1, 40);
             drag.x = event.clientX;
             drag.y = event.clientY;
+            drag.time = event.timeStamp;
             if (!x && !y) return;
+            const travel = Math.hypot(x, y) / drag.size;
+            // Vary the gain without filtering direction, so each reversal takes effect on its first sample.
+            const speed = THREE.MathUtils.smoothstep(travel * 1000 / elapsed, 0.20, 1.1);
+            const gain = event.shiftKey ? 0.22 : THREE.MathUtils.lerp(0.65, 1.25, speed);
             axis.set(y, x, 0).normalize().applyQuaternion(camera.quaternion);
-            delta.setFromAxisAngle(axis, Math.hypot(x, y) * drag.scale * (event.shiftKey ? 0.22 : 1.25));
+            delta.setFromAxisAngle(axis, travel * 2.6 * gain);
             pendingRotation.premultiply(delta).normalize();
             hasPendingRotation = true;
         };
