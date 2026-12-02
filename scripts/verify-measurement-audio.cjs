@@ -55,7 +55,7 @@ async function main() {
     const idle = () => page.getByRole('button', { name: '测量 Z', exact: true }).waitFor();
     try {
         await page.goto(process.env.Q1SYNTH_URL || 'http://127.0.0.1:3190/');
-        await page.getByRole('button', { name: '经典视图', exact: true }).waitFor();
+        await page.getByRole('button', { name: '单量子版', exact: true }).waitFor();
         if (process.env.QA_FONT) {
             await page.addStyleTag({ content: '@font-face {font-family:"Microsoft YaHei";src:url("/__qa-font");}' });
             await page.evaluate(() => document.fonts.load('14px "Microsoft YaHei"'));
@@ -132,7 +132,7 @@ async function main() {
             await page.addStyleTag({ content: '@font-face {font-family:"Microsoft YaHei";src:url("/__qa-font");}' });
             await page.evaluate(() => document.fonts.load('14px "Microsoft YaHei"'));
         }
-        await page.getByRole('button', { name: '经典视图', exact: true }).click();
+        await page.getByRole('button', { name: '单量子版', exact: true }).click();
         await page.locator('.App:not(.App--quantum) canvas').waitFor();
         await page.waitForTimeout(200);
         if (!process.argv.includes('--probe')) {
@@ -206,7 +206,7 @@ async function main() {
                 name: 'slow.json', mimeType: 'application/json',
                 buffer: Buffer.from(JSON.stringify({ ...saved, name: '迟到的导入' })),
             });
-            await page.getByRole('button', { name: '经典视图', exact: true }).click();
+            await page.getByRole('button', { name: '单量子版', exact: true }).click();
             await page.evaluate(() => window.__finishImport());
             await page.getByRole('button', { name: '多量子工作台', exact: true }).click();
             assert.equal(await page.getByLabel('工程名称').inputValue(), name, 'Unmounted file read overwrote the current project');

@@ -64,6 +64,7 @@
 .preparation > header { min-height: 30px; margin-bottom: 4px; }
 .preparation-details { margin-top: 12px; border-top: 1px solid var(--line); padding: 10px 0 2px; }
 .preparation-details summary { cursor: pointer; font-size: 11px; color: var(--muted); min-height: 24px; }
+.output-angle-label { color: var(--muted); font-size: 11px; margin: 5px 0 3px; }
 .angle { display: flex; align-items: center; gap: 10px; margin: 4px 0; }
 .angle > span { font-size: 16px; width: 16px; color: var(--coral); }
 .angle-1 > span { color: #d78dbc; }.angle-2 > span { color: var(--teal); }
@@ -74,7 +75,7 @@
 .state-tools button { color: var(--muted); }
 .bloch-grid { flex: 1; min-width: 0; min-height: 0; width: 100%; max-width: 1200px; align-self: center; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); grid-auto-rows: minmax(230px, 1fr); gap: 10px; overflow: auto; padding: 8px 2px 12px; }
 .qubits-view .bloch-grid { grid-auto-rows: minmax(252px, 1fr); row-gap: 34px; padding-top: 34px; }
-.bloch-overview-item { min-width: 0; display: flex; flex-direction: column; border: 1px solid #555; border-radius: 3px; background: #373737; padding: 4px 8px 2px; }
+.bloch-overview-item { min-width: 0; display: flex; flex-direction: column; border: 1px solid transparent; border-radius: 3px; background: #373737; padding: 4px 8px 2px; }
 .bloch-overview-item.selected { border-color: #66a99b; }
 .bloch-overview-item > header { min-height: 28px !important; display: flex; align-items: center; justify-content: space-between; }
 .bloch-overview-item > header button { min-height: 28px; min-width: 34px; padding: 4px 7px; }
@@ -108,6 +109,8 @@
 .basis-order { display: block; color: var(--muted); margin-top: 4px; font-size: 10px; text-align: right; }
 .route-row { display: grid; grid-template-columns: 125px 130px minmax(150px,1fr) minmax(150px,1fr); gap: 20px; align-items: center; border-bottom: 1px solid #6b6b6b; padding: 12px 0; }
 .route-name { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.workbench .route-lock { flex: none; min-width: 24px; min-height: 24px; padding: 2px 4px; font-size: 11px; }
+.performance-cables g[data-locked] .performance-cable-hit { pointer-events: none; }
 .route-row output { color: var(--muted); font-size: 11px; }
 .route-source { min-width: 0; }
 .route-source select { width: 100%; }
@@ -431,6 +434,29 @@
 .workbench--perform .preparation,
 .workbench--perform .qubit-strip button:last-child { display: none; }
 .workbench--perform .performance-bottom, .workbench--perform .performance-toolbar { max-width: 1440px; }
+.workbench .stage-toggle { border-color: var(--line); }
+.workbench--perform .stage-toggle + .performance-mode-toggle { margin-left: 0; }
+.workbench--perform .stage-toggle { margin-left: auto; }
+.performance-midi {
+    max-width: 960px;
+    max-height: min(34vh, 290px);
+    margin: 0 auto 12px;
+    padding: 0 8px 8px;
+    overflow: auto;
+    border-bottom: 1px solid var(--line);
+}
+.workbench--stage, .workbench--stage .wb-header { background: #20282d; }
+.workbench--stage .wb-header { border-color: transparent; }
+.stage-qubit { color: #d7e2e7; font: 13px monospace; }
+.workbench--stage :is(.wb-header h1, .wb-toolbar, .qubit-strip, .performance-side, .performance, .wb-footer,
+    .state-view > header, .bloch-overview-item > header, .sphere-ports, .vector-values, .sphere-gestures,
+    .bloch-overview-item:not(.selected)) { display: none; }
+.workbench--stage .wb-content { display: flex; overflow: hidden; padding: 0; }
+.workbench--stage .qubits-view, .workbench--stage .bloch-grid { display: flex; }
+.workbench--stage .state-view { flex: 1; padding: 0; background: transparent; }
+.workbench--stage .qubits-view .bloch-grid { max-width: 1360px; padding: 0; }
+.workbench--stage .bloch-overview-item.selected { flex: 1; min-height: 0; padding: 0; background: transparent; border: 0; }
+.workbench--stage .bloch-overview-item .bloch-stage { flex: 1; height: auto; min-height: 0; }
 @media (min-width: 801px) and (min-height: 860px) {
     .workbench--perform .piano, .workbench--perform .piano-key.white { height: 136px; }
     .workbench--perform .piano-key.black { height: 84px; }

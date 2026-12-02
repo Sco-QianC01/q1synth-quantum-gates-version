@@ -67,7 +67,7 @@ test('measurement only triggers on a rising edge, including after cancelling lea
     expect(onMeasure).toHaveBeenCalledTimes(2);
 });
 
-test('CC64 stays reserved and a selected source replaces the previous destination', () => {
+test('CC64 stays reserved and a controller can drive two continuous destinations', () => {
     const { store } = setup();
     act(() => { store.dispatch(setMidiMapping({ target: 'volume', controller: 21, channel: 1 })); });
     learn({ target: 'theta', qubit: 'q0' });
@@ -76,9 +76,13 @@ test('CC64 stays reserved and a selected source replaces the previous destinatio
     expect(api.target).toEqual({ target: 'theta', qubit: 'q0' });
     act(() => control(21, 127));
     expect(store.getState().midi.mappings).toEqual([
+        { target: 'volume', controller: 21, channel: 1 },
         { target: 'theta', qubit: 'q0', controller: 21, channel: 1 },
     ]);
     expect(api.error).toBe('');
+    act(() => control(21, 32));
+    expect(store.getState().synthesis.params.globalParams[0].values).toEqual([32 / 127]);
+    expect(getQuantumOutput(store.getState()).blochVectors[0].z).toBeCloseTo(Math.cos(32 * Math.PI / 127), 8);
 });
 
 test('device changes cancel pending learning while preserving saved mappings', () => {

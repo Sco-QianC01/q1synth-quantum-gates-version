@@ -105,10 +105,10 @@ function App() {
     return (
         <div className={`App App--classic ${isFullScreen ? 'App--focus' : ''}`}>
             {!isFullScreen && <header className="classic-header">
-                <div className="classic-brand"><h1>量子合成器</h1><span>Q1Synth · 经典</span></div>
+                <div className="classic-brand"><h1>量子合成器</h1><span>Q1Synth · 单量子版</span></div>
                 <div className="classic-toolbar">
                     <button className="classic-back" onClick={() => dispatch(setMode('quantum'))}><FontAwesomeIcon icon={faArrowLeft} /> 多量子工作台</button>
-                    <div className="classic-modes" aria-label="经典模式">
+                    <div className="classic-modes" aria-label="单量子模式">
                         <button aria-pressed={mode === 'simple'} onClick={() => dispatch(setMode('simple'))}>简单模式</button>
                         <button aria-pressed={mode === 'advanced'} onClick={() => dispatch(setMode('advanced'))}>高级模式</button>
                     </div>

@@ -1,9 +1,9 @@
 import { createSelector, createSlice, nanoid, PayloadAction } from '@reduxjs/toolkit';
 import type { AppThunk } from '../app/store';
-import { validateQuantumProgram } from './model';
+import { operationWires, validateQuantumProgram } from './model';
 import type { BlochVector, Rotation, QuantumOperation, QuantumProgram, QuantumQubit, QuantumResult } from './model';
 import { runCircuit, runInteractiveCircuit, sampleCircuit } from './engine';
-import { identityRotation, interpolateBloch, interpolateRotation, multiplyRotations, normalizeRotation, relativeRotation } from './rotation';
+import { getOutputAngles, identityRotation, interpolateBloch, interpolateRotation, multiplyRotations, normalizeRotation, relativeRotation } from './rotation';
 
 interface MeasurementTransition {
     id: string;
@@ -72,9 +72,10 @@ const quantumSlice = createSlice({
                 qubits: action.payload.qubits.map(({ id, theta, phi, lambda, rotation }) => ({
                     id, theta, phi, lambda, ...(rotation ? { rotation: [...rotation] as Rotation } : {}),
                 })),
-                gates: action.payload.gates.map(({ id, gate, target, control, angle }) => ({
+                gates: action.payload.gates.map(({ id, gate, target, control, control2, angle }) => ({
                     id, gate, target,
                     ...(control !== undefined ? { control } : {}),
+                    ...(control2 !== undefined ? { control2 } : {}),
                     ...(angle !== undefined ? { angle } : {}),
                 })),
             };
@@ -155,7 +156,7 @@ const quantumSlice = createSlice({
                 !state.program.qubits.some(qubit => qubit.id === action.payload)) return;
             state.program.qubits = state.program.qubits.filter(qubit => qubit.id !== action.payload);
             state.program.gates = state.program.gates.filter(
-                gate => gate.target !== action.payload && gate.control !== action.payload,
+                gate => !operationWires(gate).includes(action.payload),
             );
             clearProjection(state);
         },
@@ -210,11 +211,12 @@ const quantumSlice = createSlice({
             const index = state.program.gates.findIndex(gate => gate.id === payload?.id);
             if (index < 0) return;
             const previous = state.program.gates[index];
-            const { id, gate, target, control, angle } = payload;
+            const { id, gate, target, control, control2, angle } = payload;
             if (gate === previous.gate && target === previous.target &&
-                control === previous.control && angle === previous.angle) return;
+                control === previous.control && control2 === previous.control2 && angle === previous.angle) return;
             const operation = { id, gate, target,
-                ...(control !== undefined ? { control } : {}), ...(angle !== undefined ? { angle } : {}) };
+                ...(control !== undefined ? { control } : {}), ...(control2 !== undefined ? { control2 } : {}),
+                ...(angle !== undefined ? { angle } : {}) };
             const gates = [...state.program.gates];
             gates[index] = operation;
             if (!validateQuantumProgram({ ...state.program, gates })) return;
@@ -288,6 +290,22 @@ export const getQuantumDisplayRotations = createSelector(
         return transition ? interpolateRotation(transition.rotations[i], target, transition.progress) : target;
     }),
 );
+
+export const setOutputAngle = (id: string, axis: 'theta' | 'phi', angle: number): AppThunk => (dispatch, getState) => {
+    const state = getState();
+    if (!Number.isFinite(angle) || state.quantum.transition) return;
+    const index = state.quantum.program.qubits.findIndex(qubit => qubit.id === id);
+    if (index < 0) return;
+    const current = getOutputAngles(getQuantumDisplayVectors(state)[index], getQuantumDisplayRotations(state)[index]);
+    const difference = angle - current[axis];
+    const delta = axis === 'phi' ? Math.atan2(Math.sin(difference), Math.cos(difference)) : difference;
+    if (Math.abs(delta) < 1e-8) return;
+    const sine = Math.sin(delta / 2);
+    const cosine = Math.cos(delta / 2);
+    dispatch(rotateQubit({ id, delta: axis === 'phi' ? [0, 0, sine, cosine]
+        : [-sine * Math.sin(current.phi), sine * Math.cos(current.phi), 0, cosine] }));
+};
+
 export const beginQuantumMeasurement = (seconds: number, reset: boolean): AppThunk => (dispatch, getState) => {
     const state = getState();
     if (state.quantum.transition) return;

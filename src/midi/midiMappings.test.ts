@@ -1,7 +1,7 @@
 import { configureStore } from '@reduxjs/toolkit';
 import type { QuantumProgram } from '../quantum/model';
 import quantumReducer, {
-    getQuantumDisplayVectors, getQuantumDisplayRotations, replaceProgram,
+    getQuantumOutput, getQuantumDisplayVectors, getQuantumDisplayRotations, replaceProgram,
     setMeasurement, startMeasurement, finishMeasurement, setQubitRotation,
 } from '../quantum/quantumSlice';
 import synthesisReducer from '../synthesis/synthesisSlice';
@@ -45,11 +45,14 @@ test.each([
     expect(isMidiMapping(value)).toBe(false);
 });
 
-test('requires dense arrays, unique sources and unique destinations and at most fourteen bindings', () => {
+test('continuous targets may share a source, while measurement requires its own', () => {
     expect(validateMidiMappings({ 0: theta, length: 1 })).toBe(false);
     expect(validateMidiMappings(Array(1))).toBe(false);
     expect(validateMidiMappings([theta, , phi])).toBe(false);
-    expect(validateMidiMappings([theta, { ...phi, controller: theta.controller }])).toBe(false);
+    expect(validateMidiMappings([theta, { ...phi, controller: theta.controller }])).toBe(true);
+    const trigger: MidiMapping = { target: 'measure', controller: theta.controller, channel: theta.channel };
+    expect(validateMidiMappings([theta, trigger])).toBe(false);
+    expect(validateMidiMappings([trigger, theta])).toBe(false);
     expect(validateMidiMappings([theta, { ...theta, controller: 2 }])).toBe(false);
     expect(validateMidiMappings([theta, { ...phi, controller: theta.controller, channel: 2 }])).toBe(true);
     const mappings: MidiMapping[] = Array.from({ length: 12 }, (_, i) => ({
@@ -86,17 +89,30 @@ test.each([0, 32, 64, 96, 127])('phi uses the asymmetric center at CC %s while p
     expect(result.radius).toBeCloseTo(before.radius, 7);
 });
 
-test('maximally mixed entanglement does not acquire a direction or rotation', () => {
+test.each([0, 127])('the azimuth set at pole %s is used when the polar control leaves it', pole => {
+    const store = makeStore();
+    control(store, theta, pole);
+    control(store, phi, 32);
+    expect(vector(store).z).toBeCloseTo(pole === 0 ? 1 : -1, 8);
+    control(store, theta, 64);
+    expect(vector(store).x).toBeCloseTo(0, 8);
+    expect(vector(store).y).toBeCloseTo(-Math.sin(64 / 127 * Math.PI), 8);
+});
+
+test('rotation can change the joint probabilities while a maximally mixed qubit stays at the center', () => {
     const store = makeStore();
     store.dispatch(replaceProgram({
         qubits: [program.qubits[0], { id: 'q1', theta: 0, phi: 0, lambda: 0 }],
         gates: [{ id: 'cx', gate: 'CX', control: 'q:0', target: 'q1' }],
     }));
     expect(vector(store).radius).toBeLessThan(1e-8);
-    const before = store.getState().quantum;
+    expect(getQuantumOutput(store.getState()).probabilities[1]).toBeCloseTo(0, 8);
     control(store, theta, 80);
     control(store, phi, 64);
-    expect(store.getState().quantum).toBe(before);
+    const { x, y, z, radius } = vector(store);
+    expect(Math.hypot(x, y, z)).toBeCloseTo(0, 8);
+    expect(radius).toBeCloseTo(0, 8);
+    expect(getQuantumOutput(store.getState()).probabilities[1]).toBeGreaterThan(0.1);
 });
 
 test('partially mixed entanglement retains its radius under absolute angle control', () => {

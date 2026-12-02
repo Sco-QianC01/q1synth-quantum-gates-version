@@ -1,5 +1,6 @@
-export const quantumGateNames = ['X', 'Y', 'Z', 'H', 'S', 'T', 'Rx', 'Ry', 'Rz', 'CX', 'CZ', 'SWAP'] as const;
+export const quantumGateNames = ['X', 'Y', 'Z', 'H', 'S', 'T', 'Rx', 'Ry', 'Rz', 'CX', 'CZ', 'CCX', 'SWAP'] as const;
 export type QuantumGate = typeof quantumGateNames[number];
+export const gateControlCount = (gate: QuantumGate) => gate === 'CCX' ? 2 : ['CX', 'CZ', 'SWAP'].includes(gate) ? 1 : 0;
 export type Rotation = [number, number, number, number];
 export interface BlochVector { x: number; y: number; z: number; radius: number }
 
@@ -16,8 +17,12 @@ export interface QuantumOperation {
     gate: QuantumGate;
     target: string;
     control?: string;
+    control2?: string;
     angle?: number;
 }
+
+export const operationWires = ({ control, control2, target }: QuantumOperation) =>
+    [control, control2, target].filter((wire): wire is string => wire !== undefined);
 
 export interface QuantumProgram {
     qubits: QuantumQubit[];
@@ -47,11 +52,11 @@ export function validateQuantumProgram(value: unknown): value is QuantumProgram 
             !validId(gate.id) || gateIds.has(gate.id) ||
             !quantumGateNames.includes(gate.gate) || !validId(gate.target) ||
             !qubitIds.has(gate.target)) return false;
-        const controlled = ['CX', 'CZ', 'SWAP'].includes(gate.gate);
+        const controls = gateControlCount(gate.gate);
+        const wires = operationWires(gate);
         const rotating = ['Rx', 'Ry', 'Rz'].includes(gate.gate);
-        if ((gate.control !== undefined && (!validId(gate.control) || !qubitIds.has(gate.control))) ||
-            (controlled && (gate.control === undefined || gate.control === gate.target)) ||
-            (!controlled && gate.control !== undefined) ||
+        if (wires.length !== controls + 1 || (controls < 2 && gate.control2 !== undefined) ||
+            new Set(wires).size !== wires.length || wires.some(wire => !qubitIds.has(wire)) ||
             (!rotating && gate.angle !== undefined) ||
             ((rotating || gate.angle !== undefined) && !Number.isFinite(gate.angle))) return false;
         gateIds.add(gate.id);

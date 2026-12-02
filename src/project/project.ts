@@ -76,6 +76,7 @@ export function decodeProject(text: string): Project {
     const seen = new Set();
     data.routes.forEach((route: any) => {
         if (!route || !ids.has(route.param) || seen.has(route.param) || !components.includes(route.component) ||
+            (route.locked !== undefined && typeof route.locked !== 'boolean') ||
             !data.program.qubits.some((qubit: any) => qubit.id === route.qubit)) throw new Error('参数连线无效');
         seen.add(route.param);
     });

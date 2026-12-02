@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useAppDispatch, useAppSelector } from '../app/hooks';
 import type { MidiControlMessage } from '../performance/usePerformanceInput';
-import { applyMidiControl, mappingDestination, MidiTarget } from './midiMappings';
+import { applyMidiControl, mappingDestination, midiSource, MidiTarget } from './midiMappings';
 import { replaceMidiMappings, setMidiMapping } from './midiSlice';
 
 export function useMidiLearning(options: { onMeasure: () => void; onAudioStart: () => void }) {
@@ -55,7 +55,7 @@ export function useMidiLearning(options: { onMeasure: () => void; onAudioStart: 
     };
     const onControlChange = (event: MidiControlMessage) => {
         if (!mounted.current) return;
-        const source = `${event.channel}:${event.controller}`;
+        const source = midiSource(event);
         const previous = values.current.get(source) || 0;
         values.current.set(source, event.value);
         setMessage(event);
@@ -72,13 +72,13 @@ export function useMidiLearning(options: { onMeasure: () => void; onAudioStart: 
             return;
         }
         dispatch((owner, getState) => {
-            const mapping = getState().midi.mappings?.find(item =>
-                item.channel === event.channel && item.controller === event.controller);
-            if (!mapping) return;
-            if (mapping.target === 'measure') {
-                if (previous < 64 && event.value >= 64) callbacks.current.onMeasure();
-            } else owner(applyMidiControl(mapping, event.value));
+            getState().midi.mappings?.forEach(mapping => {
+                if (midiSource(mapping) !== source) return;
+                if (mapping.target === 'measure') {
+                    if (previous < 64 && event.value >= 64) callbacks.current.onMeasure();
+                } else owner(applyMidiControl(mapping, event.value));
+            });
         });
     };
-    return { target, message, error, learn, cancel, onControlChange };
+    return { target, message, error, learn, cancel, onControlChange, values: values.current };
 }

@@ -1,6 +1,6 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { blochCameraPosition, identityRotation } from '../../quantum/rotation';
+import { blochCameraPosition, directionThreshold, identityRotation } from '../../quantum/rotation';
 
 export default function BlochView({ vector, rotation = identityRotation, label, disabled = false, onRotate }) {
     const host = useRef(null);
@@ -85,10 +85,11 @@ export default function BlochView({ vector, rotation = identityRotation, label, 
         const point = new THREE.Mesh(new THREE.SphereGeometry(0.025, 16, 12), new THREE.MeshBasicMaterial({ color: 0xfffaf0 }));
         const arrow = new THREE.ArrowHelper(new THREE.Vector3(0, 1, 0), new THREE.Vector3(), 1, 0xfffaf0, 0.08, 0.035);
         const halo = new THREE.Mesh(
-            new THREE.TorusGeometry(0.055, 0.004, 6, 40),
+            new THREE.TorusGeometry(0.063, 0.01, 6, 40),
             new THREE.MeshBasicMaterial({ color: 0x9ce4d4, transparent: true, opacity: 0.85, depthTest: false }),
         );
         halo.quaternion.copy(camera.quaternion);
+        halo.renderOrder = 2;
         halo.visible = false;
         scene.add(arrow, point, halo);
         const trailGeometry = new THREE.BufferGeometry();
@@ -182,7 +183,7 @@ export default function BlochView({ vector, rotation = identityRotation, label, 
             if (!drag) return;
             const { id } = drag;
             drag = null;
-            halo.visible = false;
+            halo.visible = !arrow.visible;
             stage.current?.removeAttribute('data-dragging');
             if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
             schedule();
@@ -225,7 +226,7 @@ export default function BlochView({ vector, rotation = identityRotation, label, 
             });
             render();
         };
-        sceneRef.current = { camera, point, arrow, grid, halo, history, schedule, cancel };
+        sceneRef.current = { camera, point, arrow, halo, history, schedule, cancel };
         const observer = new ResizeObserver(resize);
         observer.observe(element);
         resize();
@@ -251,8 +252,9 @@ export default function BlochView({ vector, rotation = identityRotation, label, 
         };
     }, []);
 
-    const { x, y, z } = vector;
+    const { x, y, z, radius } = vector;
     const [qx, qy, qz, qw] = rotation;
+    const mixed = radius < directionThreshold;
     useLayoutEffect(() => {
         const view = sceneRef.current;
         if (!view) return;
@@ -262,19 +264,22 @@ export default function BlochView({ vector, rotation = identityRotation, label, 
             view.history.push({ position: position.clone(), time: performance.now() });
         }
         view.point.position.copy(position);
-        view.halo.position.copy(position);
-        view.grid.quaternion.set(qx, qz, -qy, qw);
+        if (mixed) {
+            view.halo.position.set(0, 1, 0).applyQuaternion(new THREE.Quaternion(qx, qz, -qy, qw));
+        } else view.halo.position.copy(position);
+        view.halo.visible = mixed || Boolean(stage.current?.hasAttribute('data-dragging'));
         const length = position.length();
-        view.arrow.visible = length > 0.00001;
+        view.arrow.visible = !mixed;
         if (view.arrow.visible) {
             view.arrow.setDirection(position.clone().normalize());
             view.arrow.setLength(length, Math.min(0.08, length / 3), Math.min(0.035, length / 6));
         }
         if (disabled) view.cancel();
         view.schedule();
-    }, [x, y, z, qx, qy, qz, qw, disabled]);
+    }, [x, y, z, mixed, qx, qy, qz, qw, disabled]);
 
     return <div ref={stage} className="bloch-stage" role="group" aria-roledescription="三维旋转控制" tabIndex={0} aria-disabled={disabled}
+        title={mixed ? '完全混合态，空环显示旋转方向' : undefined}
         data-rotation={rotation.join(',')}
         aria-label={`${label} 布洛赫向量 x ${vector.x.toFixed(3)} y ${vector.y.toFixed(3)} z ${vector.z.toFixed(3)} r ${vector.radius.toFixed(3)}`}
         onKeyDown={event => {

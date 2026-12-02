@@ -33,7 +33,7 @@ const flush = async () => {
 const makeStore = () => configureStore({ reducer: { midi: midiReducer } });
 const cleanups: (() => void)[] = [];
 
-test('bindings replace both destination and channel/controller collisions without reconnecting', () => {
+test('bindings replace a destination and share continuous controls without reconnecting', () => {
   const store = makeStore();
   store.dispatch(setActiveInput('device'));
   const before = store.getState().midi;
@@ -42,7 +42,7 @@ test('bindings replace both destination and channel/controller collisions withou
   store.dispatch(replaceMidiMappings([theta, phi]));
   const changed: MidiMapping = { ...theta, controller: 2 };
   store.dispatch(setMidiMapping(changed));
-  expect(store.getState().midi.mappings).toEqual([changed]);
+  expect(store.getState().midi.mappings).toEqual([phi, changed]);
   store.dispatch(setMidiMapping({ ...phi, controller: 2, channel: 2 }));
   expect(store.getState().midi.mappings).toHaveLength(2);
   store.dispatch(removeMidiMapping({ target: 'theta', qubit: 'q:0' }));

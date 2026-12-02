@@ -1,7 +1,7 @@
 import { createSlice, Dispatch, PayloadAction } from '@reduxjs/toolkit';
 import type { RootState, AppThunk } from '../app/store';
 import { Input, PortEvent, WebMidi } from 'webmidi';
-import { isMidiMapping, mappingDestination, validateMidiMappings } from './midiMappings';
+import { isMidiMapping, mappingDestination, midiSource, validateMidiMappings } from './midiMappings';
 import type { MidiMapping, MidiTarget } from './midiMappings';
 import { replaceProgram } from '../quantum/quantumSlice';
 import { validateQuantumProgram } from '../quantum/model';
@@ -38,7 +38,7 @@ export const midiSlice = createSlice({
       if (!isMidiMapping(payload)) return;
       const mappings = (state.mappings || []).filter(mapping =>
         mappingDestination(mapping) !== mappingDestination(payload) &&
-        !(mapping.channel === payload.channel && mapping.controller === payload.controller));
+        !(midiSource(mapping) === midiSource(payload) && (mapping.target === 'measure' || payload.target === 'measure')));
       mappings.push(payload);
       if (validateMidiMappings(mappings)) state.mappings = mappings;
     },

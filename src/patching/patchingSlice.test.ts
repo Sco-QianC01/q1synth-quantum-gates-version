@@ -1,4 +1,4 @@
-import { formatQuantumParams, sourceValue } from './patchingSlice';
+import patching, { disconnectRoute, formatQuantumParams, moveRoute, setRoute, sourceValue, toggleRouteLock } from './patchingSlice';
 import reducer, { setParam, setSynth } from '../synthesis/synthesisSlice';
 import { runCircuit, QuantumProgram } from '../quantum/engine';
 
@@ -6,6 +6,17 @@ const program: QuantumProgram = {
     qubits: [{ id: 'a', theta: 0, phi: 0, lambda: 0 }, { id: 'b', theta: 0, phi: 0, lambda: 0 }],
     gates: [{ id: 'h', gate: 'H', target: 'a' }, { id: 'cx', gate: 'CX', control: 'a', target: 'b' }],
 };
+
+test('locked cables keep their source and cannot be replaced or moved until unlocked', () => {
+    const route = { param: 'amp', qubit: 'a', component: 'x' as const };
+    const other = { param: 'pan', qubit: 'b', component: 'y' as const };
+    const locked = patching([route, other], toggleRouteLock(route.param));
+    expect(patching(locked, disconnectRoute(route.param))).toEqual(locked);
+    expect(patching(locked, setRoute({ ...route, qubit: 'b' }))).toBe(locked);
+    expect(patching(locked, moveRoute({ from: other.param, to: route.param }))).toBe(locked);
+    expect(patching(locked, moveRoute({ from: route.param, to: 'n' }))).toBe(locked);
+    expect(patching(patching(locked, toggleRouteLock(route.param)), disconnectRoute(route.param))).toEqual([other]);
+});
 test('mixed local states map to midpoint axes and retain radius zero', () => {
     const result = runCircuit(program);
     expect(sourceValue({ param: 'n', qubit: 'a', component: 'x' }, program, result)).toBeCloseTo(0.5);

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faPlus, faTrash, faArrowUp, faArrowDown, faPlay, faDice } from '@fortawesome/free-solid-svg-icons';
 import { QuantumGate, QuantumOperation, QuantumProgram, QuantumResult, runCircuit, sampleCircuit } from '../../quantum/engine';
+import { operationWires } from '../../quantum/model';
 import styles from './CircuitPanel.module.css';
 
 interface Props {
@@ -73,7 +74,7 @@ export default function CircuitPanel({ program, onAddQubit, onRemoveQubit, onSet
                     }} />
             </label>)}
             <button type="button" aria-label={`删除 q${index}`} title={`删除 q${index}`} disabled={program.qubits.length <= 1} onClick={() => {
-                const related = program.gates.some(operation => operation.target === qubit.id || operation.control === qubit.id);
+                const related = program.gates.some(operation => operationWires(operation).includes(qubit.id));
                 if (related && !window.confirm(`删除 q${index} 将同时删除相关门，是否继续？`)) return;
                 clear(); onRemoveQubit(qubit.id);
             }}><FontAwesomeIcon icon={faTrash} /></button>
@@ -87,7 +88,7 @@ export default function CircuitPanel({ program, onAddQubit, onRemoveQubit, onSet
             <button type="button" aria-label="添加门" title="添加门" disabled={!targetId || (controlled && !controlId) || (rotating && !validAngle)} onClick={addGate}><FontAwesomeIcon icon={faPlus} /></button>
         </div>
         <ol className={styles.gates}>{program.gates.map((operation, index) => <li className={styles.row} key={operation.id}>
-            <span>{operation.gate} {operation.control ? `${qubitLabel(operation.control)} → ` : ''}{qubitLabel(operation.target)}{operation.angle !== undefined ? ` (${degrees(operation.angle)}°)` : ''}</span>
+            <span>{operation.gate} {operation.control ? `${operationWires(operation).slice(0,-1).map(qubitLabel).join(' + ')} → ` : ''}{qubitLabel(operation.target)}{operation.angle !== undefined ? ` (${degrees(operation.angle)}°)` : ''}</span>
             <button type="button" aria-label={`上移门 ${index + 1}`} title="上移门" disabled={index === 0} onClick={() => { clear(); onMoveGate(operation.id, -1); }}><FontAwesomeIcon icon={faArrowUp} /></button>
             <button type="button" aria-label={`下移门 ${index + 1}`} title="下移门" disabled={index === program.gates.length - 1} onClick={() => { clear(); onMoveGate(operation.id, 1); }}><FontAwesomeIcon icon={faArrowDown} /></button>
             <button type="button" aria-label={`删除门 ${index + 1}`} title="删除门" onClick={() => { clear(); onRemoveGate(operation.id); }}><FontAwesomeIcon icon={faTrash} /></button>

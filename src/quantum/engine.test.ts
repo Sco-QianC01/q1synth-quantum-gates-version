@@ -8,6 +8,17 @@ const program = (count: number, gates: QuantumProgram['gates']): QuantumProgram 
     qubits: qubits(count), gates,
 });
 
+test('CCX flips its target only when both separately named controls are set', () => {
+    const ccx = { id: 'ccx', gate: 'CCX' as const, control: 'q2', control2: 'q0', target: 'q1' };
+    const set0 = { id: 'x0', gate: 'X' as const, target: 'q0' };
+    const set2 = { id: 'x2', gate: 'X' as const, target: 'q2' };
+    expect(runCircuit(program(3, [set0, ccx])).probabilities[1]).toBeCloseTo(1, 10);
+    expect(runCircuit(program(3, [set2, set0, ccx])).probabilities[7]).toBeCloseTo(1, 10);
+    expect(validateQuantumProgram(program(3, [{ ...ccx, control2: 'q2' }]))).toBe(false);
+    expect(validateQuantumProgram(program(3, [{ ...ccx, control2: 'q1' }]))).toBe(false);
+    expect(validateQuantumProgram(program(3, [{ ...ccx, control2: undefined }]))).toBe(false);
+});
+
 test('live rotations reuse the prepared circuit and match a complete simulation', () => {
     const initial = program(6, [
         { id: 'h', gate: 'H', target: 'q0' },

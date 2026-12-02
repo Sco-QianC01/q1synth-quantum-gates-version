@@ -107,6 +107,7 @@ export default function PatchCables({ board, routes, layoutKey, onlyQubit, selec
             data-occluded={!visible || undefined}
             data-filtered={onlyQubit && route.qubit !== onlyQubit ? true : undefined}
             data-selected={route.param === selected || undefined}
+            data-locked={route.locked || undefined}
             data-dimmed={selected && route.param !== selected ? true : undefined}
             data-lifted={route.param === lifted || undefined}>
             <path className="performance-cable-shadow" d={path} />

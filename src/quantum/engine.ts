@@ -1,14 +1,14 @@
 // shortcut: CRA 4 misloads mathjs ESM dependencies; revisit after upgrading the build tool.
 import QuantumCircuit from 'quantum-circuit/dist/quantum-circuit.min.js';
 import type { QuantumGate, QuantumProgram, QuantumResult } from './model';
-import { validateQuantumProgram } from './model';
+import { operationWires, validateQuantumProgram } from './model';
 import { rotationToU3 } from './rotation';
 export { validateQuantumProgram } from './model';
 export type { QuantumGate, QuantumQubit, QuantumOperation, QuantumProgram, QuantumResult } from './model';
 
 const gateNames: Record<QuantumGate, string> = {
     X: 'x', Y: 'y', Z: 'z', H: 'h', S: 's', T: 't',
-    Rx: 'rx', Ry: 'ry', Rz: 'rz', CX: 'cx', CZ: 'cz', SWAP: 'swap',
+    Rx: 'rx', Ry: 'ry', Rz: 'rz', CX: 'cx', CZ: 'cz', CCX: 'ccx', SWAP: 'swap',
 };
 
 function createCircuit(program: QuantumProgram, includeRotations = true): QuantumCircuit {
@@ -23,14 +23,11 @@ function createCircuit(program: QuantumProgram, includeRotations = true): Quantu
         });
     });
     program.gates.forEach((operation, column) => {
-        const target = program.qubits.findIndex(qubit => qubit.id === operation.target);
-        const controlled = operation.gate === 'CX' || operation.gate === 'CZ' || operation.gate === 'SWAP';
         const rotating = operation.gate === 'Rx' || operation.gate === 'Ry' || operation.gate === 'Rz';
-        const control = program.qubits.findIndex(qubit => qubit.id === operation.control);
         circuit.addGate(
             gateNames[operation.gate],
             column + 1,
-            controlled ? [control, target] : target,
+            operationWires(operation).map(wire => program.qubits.findIndex(qubit => qubit.id === wire)),
             rotating ? {
                 params: { [operation.gate === 'Rz' ? 'phi' : 'theta']: operation.angle as number },
             } : undefined,

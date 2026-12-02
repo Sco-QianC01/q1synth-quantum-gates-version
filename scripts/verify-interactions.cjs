@@ -287,7 +287,7 @@ async function main() {
         await page.getByLabel('恢复电路输出', { exact: true }).click();
         await page.getByLabel('测量过渡秒数').fill('2');
         await page.getByRole('button', { name: '测量 Z', exact: true }).click();
-        await page.getByRole('button', { name: '经典视图', exact: true }).click();
+        await page.getByRole('button', { name: '单量子版', exact: true }).click();
         await page.getByRole('button', { name: '多量子工作台', exact: true }).click();
         await idle();
         const remounted = await vector();

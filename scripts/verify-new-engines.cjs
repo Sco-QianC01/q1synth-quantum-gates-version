@@ -648,6 +648,38 @@ async function main() {
         checks.performancePatch = live;
         await page.locator('.performance-side').evaluate(panel => { panel.scrollTop = 0; });
         await page.screenshot({ path: path.join(directory, 'performance-patch.png') });
+
+        await button('快速选择量子比特 q2').click();
+        await button('复位旋转 q2').click();
+        await page.evaluate(() => { window.__grains = []; });
+        const beforeStage = await heldSound();
+        await button('舞台视图').click();
+        await button('返回演奏').waitFor();
+        assert.equal(await page.locator('.bloch-stage:visible').count(), 1);
+        assert.equal(await page.locator('.piano').isVisible(), false);
+        assert.equal(await livePatch.isVisible(), false);
+        assert.match(await page.locator('.bloch-stage:visible').getAttribute('aria-label'), /^q2 /);
+        await dragSphere(2, 0.20, 0);
+        const onStage = await heldSound();
+        assert.ok(Math.abs(onStage.pitch - beforeStage.pitch) > 0.02, 'The stage sphere did not modulate the held voice');
+        const stageWidths = [];
+        for (const width of [390, 320]) {
+            await page.setViewportSize({ width, height: 844 });
+            const sphere = await page.locator('.bloch-stage:visible').boundingBox();
+            assert.ok(sphere.width >= width - 8 && sphere.height > 600 && sphere.y + sphere.height <= 844);
+            assert.equal(await button('返回演奏').isVisible(), true);
+            assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+            stageWidths.push(width);
+        }
+        await page.setViewportSize({ width: 1440, height: 1000 });
+        const stageRotation = await page.locator('.bloch-stage:visible').getAttribute('data-rotation');
+        await page.keyboard.press('Escape');
+        await livePatch.waitFor();
+        assert.equal(await page.locator('.bloch-stage').nth(2).getAttribute('data-rotation'), stageRotation);
+        const returned = await heldSound();
+        assert.ok(Math.abs(returned.pitch - onStage.pitch) < 0.002);
+        checks.stage = { beforeStage, onStage, returned, stageWidths };
+        await page.evaluate(() => { window.__grains = null; });
         await button('退出演奏').click();
         assert.equal(await page.locator('.piano-key.held').count(), 1);
         await button('全部停音').click();

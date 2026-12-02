@@ -9,7 +9,7 @@ import { usesSampleBuffer } from '../synthesis/params';
 
 export const components = ['x', 'y', 'z', 'p1', 'radius', 'gesture', 'gestureX', 'gestureUp', 'gestureDown'] as const;
 export type Component = typeof components[number];
-export interface Route { param: string; qubit: string; component: Component }
+export interface Route { param: string; qubit: string; component: Component; locked?: boolean }
 export type Routes = Route[];
 const initialState: Routes = [
     { param: 'n', qubit: 'q0', component: 'z' },
@@ -21,14 +21,19 @@ const slice = createSlice({
     reducers: {
         setRoute(state, { payload }: PayloadAction<Route>) {
             if (!payload.param || !payload.qubit || !components.includes(payload.component)) return;
+            if (state.some(route => route.param === payload.param && route.locked)) return;
             return [...state.filter(route => route.param !== payload.param), payload];
         },
+        toggleRouteLock(state, { payload }: PayloadAction<string>) {
+            const route = state.find(item => item.param === payload);
+            if (route) route.locked = !route.locked;
+        },
         disconnectRoute(state, { payload }: PayloadAction<string>) {
-            return state.filter(route => route.param !== payload);
+            return state.filter(route => route.param !== payload || route.locked);
         },
         moveRoute(state, { payload: { from, to } }: PayloadAction<{ from: string; to: string }>) {
             const route = state.find(item => item.param === from);
-            if (!route || !to || from === to) return;
+            if (!route || route.locked || !to || from === to || state.some(item => item.param === to && item.locked)) return;
             return [...state.filter(item => item.param !== from && item.param !== to), { ...route, param: to }];
         },
         replaceRoutes(_state, { payload }: PayloadAction<Routes>) { return payload; },
@@ -43,7 +48,7 @@ const slice = createSlice({
         });
     },
 });
-export const { setRoute, disconnectRoute, moveRoute, replaceRoutes } = slice.actions;
+export const { setRoute, disconnectRoute, moveRoute, toggleRouteLock, replaceRoutes } = slice.actions;
 export default slice.reducer;
 
 type QuantumControls = Pick<QuantumResult, 'blochVectors' | 'marginalProbabilities'>;

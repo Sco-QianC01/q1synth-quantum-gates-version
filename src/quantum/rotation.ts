@@ -2,10 +2,40 @@ import type { BlochVector, Rotation } from './model';
 
 export const identityRotation: Rotation = [0, 0, 0, 1];
 export const blochCameraPosition = [2.2, 1.2, 3.8] as const;
+export const directionThreshold = 1e-8;
 
 const [cameraX, cameraY, cameraZ] = blochCameraPosition;
 const cameraLength = Math.hypot(...blochCameraPosition);
 const horizontalLength = Math.hypot(cameraX, cameraZ);
+
+type Direction = Pick<BlochVector, 'x' | 'y' | 'z'>;
+
+function rotateDirection(vector: Direction, [x, y, z, w]: Rotation): Direction {
+    const tx = 2 * (y * vector.z - z * vector.y);
+    const ty = 2 * (z * vector.x - x * vector.z);
+    const tz = 2 * (x * vector.y - y * vector.x);
+    return {
+        x: vector.x + w * tx + y * tz - z * ty,
+        y: vector.y + w * ty + z * tx - x * tz,
+        z: vector.z + w * tz + x * ty - y * tx,
+    };
+}
+
+export function getOutputAngles(vector: BlochVector, rotation: Rotation) {
+    const direction = vector.radius < directionThreshold
+        ? rotateDirection({ x: 0, y: 0, z: 1 }, rotation) : vector;
+    const horizontal = Math.hypot(direction.x, direction.y);
+    const theta = Math.atan2(horizontal, direction.z);
+    if (horizontal > directionThreshold) return { theta, phi: Math.atan2(direction.y, direction.x) };
+
+    // At a pole the direction has no azimuth. Recover it from the rotated meridian tangent.
+    const [x, y, z, w] = rotation;
+    const reference = rotateDirection(direction, [-x, -y, -z, w]);
+    const azimuth = Math.hypot(reference.x, reference.y) > directionThreshold
+        ? Math.atan2(reference.y, reference.x) : 0;
+    const tangent = rotateDirection({ x: -Math.sin(azimuth), y: Math.cos(azimuth), z: 0 }, rotation);
+    return { theta, phi: Math.atan2(-tangent.x, tangent.y) };
+}
 
 export function projectedBallMotion([x, y, z, w]: Rotation) {
     // World-space quaternion expressed in the same right/up/forward basis as the sphere camera.

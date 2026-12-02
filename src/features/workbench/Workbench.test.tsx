@@ -133,12 +133,26 @@ test('labels the joint target and keeps the qubit percentage on the displayed tr
     expect(joint).toHaveTextContent('归零目标联合概率');
 
     finishFrame();
-    expect(qubit.querySelector('span')).toHaveTextContent(/^0%$/);
+    expect(qubit.querySelector('span')).toHaveTextContent(/^P\(1\) 0%$/);
     expect(joint).toHaveTextContent(/^联合概率$/);
     expect(view.getByLabelText('测量结果')).toHaveTextContent('|1⟩');
 
     act(() => { store.dispatch(clearMeasurement()); });
     expect(qubit).toHaveTextContent('50%');
+});
+
+test('a pointer close to the south pole distinguishes near certainty from a deterministic result', () => {
+    const store = configureStore({ reducer: { data, midi, qasm, quantum, synthesis, patching, project } });
+    store.dispatch(setQubitAngle({ id: 'q0', axis: 'theta', value: Math.PI - 0.01 }));
+    const view = render(<Provider store={store}><Workbench /></Provider>);
+    const qubit = view.getByLabelText('快速选择量子比特 q0');
+    const joint = view.getByLabelText('Z 基测量概率');
+    expect(qubit).toHaveTextContent('P(1) >99.9%');
+    expect(joint).toHaveTextContent('|0⟩<0.1%');
+    expect(joint).toHaveTextContent('|1⟩>99.9%');
+    act(() => { store.dispatch(setQubitAngle({ id: 'q0', axis: 'theta', value: Math.PI })); });
+    expect(qubit).toHaveTextContent('P(1) 100%');
+    expect(joint).toHaveTextContent('|1⟩100.0%');
 });
 
 test('a pending measurement cannot start after input ownership is released', async () => {
