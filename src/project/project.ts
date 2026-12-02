@@ -14,6 +14,8 @@ export interface Project {
     midiMappings: MidiMapping[];
     synthesis: Pick<SynthesisState, 'synth' | 'params' | 'sample' | 'measureTime' | 'resetAfterMeasure'> & { sampleSource?: string };
 }
+// Only the original built-in URLs have stable numeric indices across sessions.
+const legacySamples = reducer(undefined, { type: 'init' }).samples;
 const normalizeMidiMappings = (mappings: MidiMapping[]): MidiMapping[] =>
     mappings.map(({ target, qubit, controller, channel, unipolar }) => target === 'theta' || target === 'phi' || target === 'lambda'
         ? { target, qubit: qubit!, controller, channel, ...(unipolar ? { unipolar } : {}) } : { target, controller, channel });
@@ -26,7 +28,7 @@ export function encodeProject(name: string, program: QuantumProgram, routes: Rou
     const sampleSource = typeof window !== 'undefined' && source?.startsWith(`${window.location.origin}/samples/`)
         ? new URL(source).pathname : source;
     return JSON.stringify({ version: 1, name, program, routes, midiMappings: normalizeMidiMappings(midiMappings),
-        synthesis: { synth, params, sample, measureTime, resetAfterMeasure, sampleSource } });
+        synthesis: { synth, params, sample: Math.max(0, legacySamples.indexOf(source)), measureTime, resetAfterMeasure, sampleSource } });
 }
 export function decodeProject(text: string): Project {
     if (text.length > 1024 * 1024) throw new Error('工程文件超过 1 MB');

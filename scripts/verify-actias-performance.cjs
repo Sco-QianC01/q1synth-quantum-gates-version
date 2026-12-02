@@ -92,9 +92,19 @@ async function main() {
             }
             const project = await save();
             await button('全部停音').click();
+            if (name === 'ct resonant combs') {
+                await page.route('**/samples/samples.json', async route => {
+                    await new Promise(resolve => setTimeout(resolve, 600));
+                    await route.continue();
+                }, { times: 1 });
+            }
             await page.reload();
             await page.waitForFunction(name => document.querySelector('[aria-label="工程名称"]')?.value === name, name);
             assert.deepEqual(await save(), project);
+            await page.locator('.drone-button').click();
+            await page.locator('[data-midi-note="60"]').click();
+            assert.ok(await level() > 0.0001, name + ' reopened without audio');
+            await button('全部停音').click();
         }
         await button('量子电路').click();
         await page.getByLabel('量子门', { exact: true }).selectOption('H');

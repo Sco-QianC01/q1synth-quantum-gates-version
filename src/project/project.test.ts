@@ -87,6 +87,18 @@ test('stores a stable source for samples appended after startup', () => {
     expect(decodeProject(encodeProject('采样工程', program, [], changed)).synthesis.sampleSource)
         .toBe('https://example.com/samples/local.wav');
 });
+test('sample URLs serialize identically before and after the sample manifest arrives', () => {
+    const source = window.location.origin + '/samples/actias/03.wav';
+    const other = window.location.origin + '/samples/actias/01.wav';
+    const saveWith = (catalog: string[]) => encodeProject('采样工程', program, [], {
+        ...state, samples: catalog, sample: catalog.indexOf(source),
+    });
+    const early = saveWith([...state.samples, source]);
+    const late = saveWith([...state.samples, other, source]);
+    expect(early).toBe(late);
+    expect(decodeProject(early).synthesis.sampleSource).toBe('/samples/actias/03.wav');
+    expect(decodeProject(encodeProject('旧工程', program, [], { ...state, sample: 3 })).synthesis.sample).toBe(3);
+});
 test('round trips parameters moved between legacy axis groups', () => {
     const selected = reducer(state, toggleSelectedParam('n'));
     const moved = reducer(selected, moveSelectedParams('yParams'));
