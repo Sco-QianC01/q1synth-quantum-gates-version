@@ -631,7 +631,10 @@ async function main() {
         assert.equal(await source.inputValue(), 'q2:gesture');
         live.tapped = await heldSound();
         await fullControls.click();
-        assert.equal(await ports.count(), 27);
+        assert.equal(await ports.count(), 36);
+        for (const axis of ['theta', 'phi', 'lambda']) {
+            assert.equal(await ports.evaluateAll((nodes, axis) => nodes.filter(node => node.dataset.component === axis).length, axis), 3);
+        }
         assert.equal(await readouts.count(), 3);
         assert.ok(await livePatch.getByLabel('高切来源', { exact: true }).count());
         live.expanded = await heldSound();
@@ -731,7 +734,8 @@ async function main() {
         await button('全部停音').click();
         await button('预设').click();
         const presetLibrary = page.getByRole('region', { name: '预设库' });
-        assert.equal(await presetLibrary.locator('.factory-preset').count(), 18);
+        assert.equal(await presetLibrary.locator('.factory-preset').count(), 22);
+        assert.equal(await presetLibrary.getByRole('button', { name: /^载入演奏工程 / }).count(), 4);
         await field('载入冷雾颗粒').scrollIntoViewIfNeeded();
         await page.screenshot({ path: path.join(directory, 'granular-presets.png') });
         await button('预设').click();

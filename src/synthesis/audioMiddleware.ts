@@ -59,14 +59,20 @@ export const audioMiddleware: Middleware<{}, AudioState> = ({ getState, dispatch
                 state.measureTime,
             );
         } else if (action.type === setSynth.type && before !== state) {
-            if (usesSampleBuffer(state.synth) && state.samples[state.sample]) sound.setBuffer(state.samples[state.sample]);
+            if (usesSampleBuffer(state.synth) && state.samples[state.sample]) {
+                if (state.synth === 'wavegrid') sound.setBuffer(state.samples[state.sample], state.synth);
+                else sound.setBuffer(state.samples[state.sample]);
+            }
             sound.setType(state.synth, mapped());
         } else if (action.type === setSample.type && state.samples[state.sample] &&
             (before !== state || (state.sampleError && action.payload === state.sample))) {
             sound.setBuffer(state.samples[state.sample]);
         } else if (action.type === loadState.type && before !== state) {
             sound.stopMeasurement();
-            if (usesSampleBuffer(state.synth) && state.samples[state.sample]) sound.setBuffer(state.samples[state.sample]);
+            if (usesSampleBuffer(state.synth) && state.samples[state.sample]) {
+                if (state.synth === 'wavegrid') sound.setBuffer(state.samples[state.sample], state.synth);
+                else sound.setBuffer(state.samples[state.sample]);
+            }
             sound.setType(state.synth, mapped());
             sound.mutate(mapped());
         } else if (

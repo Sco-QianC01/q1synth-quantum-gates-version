@@ -46,7 +46,12 @@ CCX 的两个控制点和目标门可分别拖动。拖到同门已有端点的�
 模块状态和验收边界见 `docs/development-status.md`；设计与实现记录见
 `DESIGN.md` 和 `docs/design/README.md`。
 
-正式站 [Q1Synth](https://q1synth.pages.dev/)。
+正式站 [Q1Synth](https://q1synth.pages.dev/)。项目沿革、声音素材、演奏工程及许可证统一列在页尾「来源与声音」。
+
+「预设 → 演奏工程」包含 a demo、CT glass synth、ct resonant combs 与 ct drone pads。
+「声音 → 波表方式 → 二维采样」可将 WAV 按周期长度与行数组织为波表，再用两路扫描速度改变音色。
+Shift 横拖布洛赫球调整 λ，Alt 拖动细调方向。量子电路可独立保存、命名和载入。
+双向接线、锁定和随机范围都可以在保持音符时操作。
 
 以下英文段落保留上游版本的历史用法。当前应用的运行、控制和保存流程见上文。
 
@@ -136,4 +141,4 @@ To learn React, check out the [React documentation](https://reactjs.org/).
 
 ## Acknowledgements
 
-This project builds upon the original work of [ICCMR Q1Synth](https://qusynth.cephasteom.co.uk/). We extend our gratitude to the original authors for their foundational work and inspiration.
+This project is a fork of the quantum-gates version of [ICCMR Q1Synth](https://doi.org/10.3390/app13042386), originally developed at the University of Plymouth. We extend our gratitude to the original authors for their foundational work and inspiration.

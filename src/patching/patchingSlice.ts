@@ -4,10 +4,9 @@ import type { SynthesisState } from '../synthesis/synthesisSlice';
 import { scaleParamValue } from '../synthesis/mapping';
 import { removeQubit, replaceProgram } from '../quantum/quantumSlice';
 import { validateQuantumProgram } from '../quantum/model';
-import { identityRotation, projectedBallMotion } from '../quantum/rotation';
-import { usesSampleBuffer } from '../synthesis/params';
+import { getOutputAngles, identityRotation, projectedBallMotion } from '../quantum/rotation';
 
-export const components = ['x', 'y', 'z', 'p1', 'radius', 'gesture', 'gestureX', 'gestureUp', 'gestureDown'] as const;
+export const components = ['x', 'y', 'z', 'p1', 'radius', 'gesture', 'gestureX', 'gestureUp', 'gestureDown', 'theta', 'phi', 'lambda'] as const;
 export type Component = typeof components[number];
 export interface Route { param: string; qubit: string; component: Component; locked?: boolean }
 export type Routes = Route[];
@@ -51,7 +50,7 @@ const slice = createSlice({
 export const { setRoute, disconnectRoute, moveRoute, toggleRouteLock, replaceRoutes } = slice.actions;
 export default slice.reducer;
 
-type QuantumControls = Pick<QuantumResult, 'blochVectors' | 'marginalProbabilities'>;
+type QuantumControls = Pick<QuantumResult, 'blochVectors' | 'marginalProbabilities'> & { projected?: boolean };
 export function sourceValue(route: Route, program: QuantumProgram, result: QuantumControls) {
     const index = program.qubits.findIndex(qubit => qubit.id === route.qubit);
     if (index < 0) return 0;
@@ -65,6 +64,13 @@ export function sourceValue(route: Route, program: QuantumProgram, result: Quant
         if (route.component === 'gestureX') return (horizontal + 1) / 2;
         return Math.max(0, route.component === 'gestureUp' ? vertical : -vertical);
     }
+    if (route.component === 'lambda') return result.projected ? 0 : Math.min(1, Math.abs(program.qubits[index].lambda) / Math.PI);
+    if (route.component === 'theta' || route.component === 'phi') {
+        const vector = result.blochVectors[index];
+        if (result.projected && Math.abs(vector.z) > 1 - 1e-9) return route.component === 'phi' ? 0 : Number(vector.z < 0);
+        const angles = getOutputAngles(vector, program.qubits[index].rotation || identityRotation);
+        return Math.abs(angles[route.component]) / Math.PI;
+    }
     if (route.component === 'p1') return result.marginalProbabilities[index];
     const value = result.blochVectors[index][route.component];
     return route.component === 'radius' ? value : (value + 1) / 2;
@@ -72,12 +78,12 @@ export function sourceValue(route: Route, program: QuantumProgram, result: Quant
 
 export function formatQuantumParams(
     synthesis: SynthesisState, routes: Routes, program: QuantumProgram, result: QuantumControls,
-    transition?: { from: BlochVector[]; to: BlochVector[]; progress: number } | null,
+    transition?: { from: BlochVector[]; to: BlochVector[]; progress: number; fromProjected?: boolean } | null,
 ): Record<string, number> {
     if (transition) {
-        const [start, end] = [transition.from, transition.to].map(blochVectors =>
+        const [start, end] = [transition.from, transition.to].map((blochVectors, end) =>
             formatQuantumParams(synthesis, routes, program, {
-                blochVectors, marginalProbabilities: blochVectors.map(vector => (1 - vector.z) / 2),
+                projected: Boolean(end) || transition.fromProjected, blochVectors, marginalProbabilities: blochVectors.map(vector => (1 - vector.z) / 2),
             }));
         const progress = Math.max(0, Math.min(1, transition.progress));
         if (progress === 0) return start;
@@ -112,7 +118,7 @@ export function formatQuantumParams(
     ['envParams', 'modEnvParams'].forEach(group =>
         synthesis.params[group].forEach(param => { values[param.id] = scaleParamValue(param, param.values[0]); }));
     if ('bend' in values) values.n += values.bend;
-    if (usesSampleBuffer(synthesis.synth)) {
+    if (synthesis.synth === 'sampler' || synthesis.synth === 'granular') {
         values.begin = Math.min(values.begin, 0.99);
         values.end = Math.max(values.begin + 0.01, values.end);
     }

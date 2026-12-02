@@ -1,8 +1,10 @@
-import { immediate, ToneAudioBuffer } from "tone"
-import { delay, reverb, resetEffects } from "./global"
+import { getContext, immediate, ToneAudioBuffer } from "tone"
+import { chorus, delay, distortion, reverb, resetEffects } from "./global"
 import { getSynthByType, formatMutationParams } from "./utils"
 import { publishSampleWaveform } from "./sampleWaveform"
+import { decodeGridSource } from "./gridBuffer"
 import { usesSampleBuffer } from "./params"
+import { instrumentValues } from './instrumentValues'
 
 const sound = () => {
     let isPlaying = false
@@ -13,6 +15,19 @@ const sound = () => {
     let sampleUrl = 'https://tonejs.github.io/audio/berklee/arpeggio3crazy.mp3'
     let loadedUrl = null
     let loadingUrl = null
+    let loadedGrid = false
+    let loadingGrid = false
+    let gridReady = false
+    let gridModule
+    function prepareGrid() {
+        if (!gridModule) gridModule = Promise.resolve().then(() =>
+            getContext().rawContext.audioWorklet.addModule('/q1-wavegrid-v1.js')
+        ).then(() => { gridReady = true }).catch(error => {
+            gridModule = null
+            throw error
+        })
+        return gridModule
+    }
     let loading = null
     let loadVersion = 0
     let pendingPlayback = null
@@ -24,13 +39,19 @@ const sound = () => {
     const liveSynths = new Set()
     let hasPlayed = false
     const maxVoices = 8
-    const sampleReady = () => buffer.loaded && loadedUrl === sampleUrl && !loading
+    const sampleReady = () => buffer.loaded && loadedUrl === sampleUrl && !loading && (synthType !== 'wavegrid' || (gridReady && loadedGrid))
 
     function effects(ps, lag, time) {
         reverb.wet.rampTo(ps.reverb, lag, time)
+        reverb.size.rampTo(ps.rsize ?? 1, lag, time)
+        delay.setColour(ps.dcolour ?? 1, lag, time)
         const amount = Math.max(0, Math.min(1, ps.delay))
         delay.wet.rampTo(amount, lag, time)
-        delay.feedback.rampTo(amount * 0.85, lag, time)
+        delay.feedback.rampTo(ps.dfb >= 0 ? Math.min(0.99, ps.dfb) : amount * 0.85, lag, time)
+        delay.delayTime.rampTo(ps.dtime > 0 ? Math.max(0.01, Math.min(2, ps.dtime / 1000)) : '4n', lag, time)
+        chorus.wet.rampTo(ps.chorus ?? 0, lag, time)
+        chorus.effect.depth = ps.chdepth ?? 0.5
+        distortion.wet.rampTo(ps.distWet ?? 0, lag, time)
     }
 
     function startSynth(ps, time) {
@@ -42,7 +63,8 @@ const sound = () => {
                 liveSynths.delete(releasing)
             }
         }
-        const next = getSynthByType(synthType, ps, buffer)
+        const controls = instrumentValues(ps)
+        const next = getSynthByType(synthType, controls, buffer)
         liveSynths.add(next)
         next.onDisposeAction = () => {
             liveSynths.delete(next)
@@ -50,8 +72,8 @@ const sound = () => {
             voices.forEach(voice => { if (voice.synth === next) voice.synth = null })
         }
         hasPlayed = true
-        next.connect(delay)
-        next.on(ps, time)
+        next.connect(delay.input)
+        next.on(controls, time)
         return next
     }
 
@@ -66,7 +88,7 @@ const sound = () => {
     function rampMeasurementSynth(next, voiceTime, target) {
         if (!measurementRamp) return
         const time = Math.max(immediate(), voiceTime, measurementRamp.time)
-        const slow = {...target}
+        const slow = instrumentValues(target)
         const fast = {}
         for (const key of ['detune', ...(synthType === 'granular' ? ['n'] : [])]) {
             if (key in slow) {
@@ -99,7 +121,7 @@ const sound = () => {
         voice.time = time
         // CtSynth attack velocity and output gain must not both scale the level.
         voice.synth = startSynth({...voiceParams(voice), amp: 1, vol: 1}, time)
-        if (synthType === 'granular') voice.synth.setParams({note: voiceParams(voice).n})
+        if (synthType === 'granular') voice.synth.setParams({note: instrumentValues(voiceParams(voice)).n})
         voice.synth.mutate(formatMutationParams({amp: voiceLevel(voice)}), time, 0)
         if (measurementRamp) rampMeasurementVoice(voice)
         else effects(params, 0.1)
@@ -167,11 +189,12 @@ const sound = () => {
         return true
     }
 
-    function setBuffer(url) {
+    function setBuffer(url, type = synthType) {
         if (!url) return Promise.resolve()
         sampleUrl = url
         sampleErrorHandler(false)
-        if (url === loadedUrl && buffer.loaded) {
+        const grid = type === 'wavegrid'
+        if (url === loadedUrl && buffer.loaded && (!grid || (gridReady && loadedGrid))) {
             if (loading) {
                 ++loadVersion
                 loading = null
@@ -185,12 +208,16 @@ const sound = () => {
             if (usesSampleBuffer(synthType)) voices.forEach(startVoice)
             return Promise.resolve()
         }
-        if (url === loadingUrl && loading) return loading
+        if (url === loadingUrl && loading && (!grid || loadingGrid)) return loading
 
         const version = ++loadVersion
         const nextBuffer = new ToneAudioBuffer()
         loadingUrl = url
-        loading = nextBuffer.load(url)
+        loadingGrid = grid
+        loading = (grid ? Promise.all([
+            decodeGridSource(url, getContext().sampleRate).then(decoded => nextBuffer.set(decoded)),
+            prepareGrid(),
+        ]) : nextBuffer.load(url))
             .then(() => {
                 if (version !== loadVersion) {
                     nextBuffer.dispose()
@@ -199,6 +226,7 @@ const sound = () => {
                 loading = null
                 loadingUrl = null
                 loadedUrl = url
+                loadedGrid = grid
                 if (isPlaying && usesSampleBuffer(synthType) && synth) {
                     synth.off(immediate())
                     synth = null
@@ -289,7 +317,7 @@ const sound = () => {
         effects(endPs, lag)
         synth = startSynth(startPs, immediate() + 0.05)
         synth.setParams({oct: endPs.oct})
-        synth.mutate(formatMutationParams(endPs), immediate() + 0.1, lag)
+        synth.mutate(formatMutationParams(instrumentValues(endPs)), immediate() + 0.1, lag)
     }
 
     function mutate(ps, lag=0.05) {
@@ -297,14 +325,14 @@ const sound = () => {
         if (pendingPlayback) pendingPlayback = () => on(params)
         effects(ps, lag)
         synth && synth.setParams({oct: ps.oct})
-        synth && synth.mutate(formatMutationParams(ps), immediate(), lag)
+        synth && synth.mutate(formatMutationParams(instrumentValues(ps)), immediate(), lag)
         voices.forEach(voice => {
             if (!voice.synth) return
             const mapped = voiceParams(voice)
             delete mapped.vol
             mapped.amp = voiceLevel(voice)
             voice.synth.setParams({oct: ps.oct})
-            voice.synth.mutate(formatMutationParams(mapped), Math.max(immediate(), voice.time), lag)
+            voice.synth.mutate(formatMutationParams(instrumentValues(mapped)), Math.max(immediate(), voice.time), lag)
         })
     }
 

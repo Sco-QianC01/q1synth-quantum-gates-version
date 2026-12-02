@@ -11,6 +11,7 @@ interface MeasurementTransition {
     from: BlochVector[];
     to: BlochVector[];
     rotations: Rotation[];
+    fromProjected?: boolean;
     progress: number;
     seconds: number;
     delay: number;
@@ -101,10 +102,11 @@ const quantumSlice = createSlice({
                     vector.radius < 0 || vector.radius > 1.000001) ||
                 payload.rotations.length !== state.program.qubits.length ||
                 payload.rotations.some(rotation => !normalizeRotation(rotation))) return;
+            const fromProjected = !!state.measurement;
             captureProjection(state, payload.bits);
             state.outcome = [...payload.bits];
             state.transition = {
-                id: payload.id, phase: 'measuring', from: payload.from, to: basisVectors(payload.bits),
+                id: payload.id, phase: 'measuring', fromProjected, from: payload.from, to: basisVectors(payload.bits),
                 rotations: payload.rotations, progress: 0, seconds: payload.seconds, delay: 0, reset: payload.reset,
             };
         },
@@ -119,7 +121,7 @@ const quantumSlice = createSlice({
                 const zero = state.program.qubits.map(() => 0 as const);
                 captureProjection(state, zero);
                 state.transition = {
-                    id: `${payload}:reset`, phase: 'resetting', from: transition.to, to: basisVectors(zero),
+                    id: `${payload}:reset`, phase: 'resetting', fromProjected: true, from: transition.to, to: basisVectors(zero),
                     rotations: state.program.qubits.map(() => [...identityRotation]),
                     progress: 0, seconds: Math.min(1.2, Math.max(0.25, transition.seconds * 0.2)),
                     delay: 0.3, reset: false,
@@ -190,11 +192,11 @@ const quantumSlice = createSlice({
                 let to = before === undefined ? gates.length : gates.findIndex(gate => gate.id === before);
                 if (to < 0 || (newGate ? from >= 0 : from < 0)) return;
                 const original = newGate || gates[from];
-                if (controlPoint && (newGate || original.gate !== 'CCX' ||
+                if (controlPoint && (newGate || original[controlPoint] === undefined ||
                     (controlPoint !== 'control' && controlPoint !== 'control2'))) return;
                 const part = controlPoint ?? 'target';
                 const next = { ...original, [part]: target };
-                if (original.gate === 'CCX') {
+                if (original.gate === 'CCX' || controlPoint) {
                     const other = ccxParts.find(key => key !== part && original[key] === target);
                     if (other) Object.assign(next, { [other]: original[part] });
                 }
@@ -287,8 +289,8 @@ export const getQuantumDisplayVectors = createSelector(
         : output.blochVectors,
 );
 export const getQuantumControlOutput = createSelector(
-    [getQuantumDisplayVectors],
-    blochVectors => ({ blochVectors, marginalProbabilities: blochVectors.map(vector => (1 - vector.z) / 2) }),
+    [getQuantumDisplayVectors, (state: QuantumSelectorState) => !!state.quantum?.measurement],
+    (blochVectors, projected) => ({ projected, blochVectors, marginalProbabilities: blochVectors.map(vector => (1 - vector.z) / 2) }),
 );
 export const getQuantumDisplayRotations = createSelector(
     [getQuantumProgram, (state: QuantumSelectorState) => state.quantum?.measurement ?? null,

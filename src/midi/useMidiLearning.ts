@@ -4,7 +4,7 @@ import type { MidiControlMessage } from '../performance/usePerformanceInput';
 import { applyMidiControl, mappingDestination, midiSource, MidiTarget } from './midiMappings';
 import { replaceMidiMappings, setMidiMapping } from './midiSlice';
 
-export function useMidiLearning(options: { onMeasure: () => void; onAudioStart: () => void }) {
+export function useMidiLearning(options: { onMeasure: () => void; onDrone?: () => void; onAudioStart: () => void }) {
     const dispatch = useAppDispatch();
     const midi = useAppSelector(state => state.midi);
     const qubits = useAppSelector(state => state.quantum.program.qubits);
@@ -74,8 +74,11 @@ export function useMidiLearning(options: { onMeasure: () => void; onAudioStart: 
         dispatch((owner, getState) => {
             getState().midi.mappings?.forEach(mapping => {
                 if (midiSource(mapping) !== source) return;
-                if (mapping.target === 'measure') {
-                    if (previous < 64 && event.value >= 64) callbacks.current.onMeasure();
+                if (mapping.target === 'measure' || mapping.target === 'drone') {
+                    if (previous < 64 && event.value >= 64) {
+                        if (mapping.target === 'measure') callbacks.current.onMeasure();
+                        else callbacks.current.onDrone?.();
+                    }
                 } else owner(applyMidiControl(mapping, event.value));
             });
         });

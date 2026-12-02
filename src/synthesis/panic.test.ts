@@ -3,8 +3,10 @@ jest.mock('tone', () => ({
     ToneAudioBuffer: jest.fn(() => ({ loaded: true })),
 }));
 jest.mock('./global', () => ({
-    delay: { feedback: { rampTo: jest.fn() }, wet: { rampTo: jest.fn() } },
-    reverb: { wet: { rampTo: jest.fn() } }, resetEffects: jest.fn(),
+    delay: { input: {}, setColour: jest.fn(), feedback: { rampTo: jest.fn() }, wet: { rampTo: jest.fn() }, delayTime: { rampTo: jest.fn() } },
+    chorus: { wet: { rampTo: jest.fn() }, effect: { depth: 0.5 } },
+    distortion: { wet: { rampTo: jest.fn() } },
+    reverb: { wet: { rampTo: jest.fn() }, size: { rampTo: jest.fn() } }, resetEffects: jest.fn(),
 }));
 jest.mock('./utils', () => ({
     formatMutationParams: (params: unknown) => params,

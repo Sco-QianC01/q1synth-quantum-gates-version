@@ -1,4 +1,4 @@
-import { Clock, ToneAudioBuffer, ToneBufferSource } from 'tone'
+import { Clock, Gain, Panner, ToneAudioBuffer, ToneBufferSource } from 'tone'
 
 export default class GrainStream {
     grainSize = 0.2
@@ -7,7 +7,9 @@ export default class GrainStream {
     overlap = 0.1
     loopStart = 0
     loopEnd = 0
-    #sources = new Set()
+    density = 0
+    spread = 0
+    #sources = new Map()
     #position = 0
     #lastTime = 0
     #lastRate = 1
@@ -21,16 +23,16 @@ export default class GrainStream {
             frequency: this.playbackRate / this.grainSize,
             callback: time => this.#grain(time),
         })
-        this.clock.on('stop', time => this.#sources.forEach(source => {
+        this.clock.on('stop', time => this.#sources.forEach((_, source) => {
             source.fadeOut = 0
             source.stop(time)
         }))
     }
 
     set(options) {
-        const frequency = this.playbackRate / this.grainSize
+        const frequency = this.density || this.playbackRate / this.grainSize
         Object.assign(this, options)
-        const next = this.playbackRate / this.grainSize
+        const next = this.density || this.playbackRate / this.grainSize
         if (next !== frequency) this.clock.frequency.setValueAtTime(next, this.output.context.now())
     }
 
@@ -59,6 +61,17 @@ export default class GrainStream {
         if (this.#position < begin || this.#position >= end) {
             this.#position = begin + ((this.#position - begin) % length + length) % length
         }
+        const extras = []
+        let output = this.output
+        if (this.spread > 0) {
+            output = new Panner((Math.random() * 2 - 1) * this.spread).connect(output)
+            extras.push(output)
+        }
+        const duration = this.density ? this.grainSize : this.grainSize / rate
+        if (this.density * (duration + this.overlap) > 1) {
+            output = new Gain(1 / Math.sqrt(this.density * (duration + this.overlap))).connect(output)
+            extras.push(output)
+        }
         const source = new ToneBufferSource({
             context: this.output.context,
             url: this.buffer,
@@ -68,17 +81,23 @@ export default class GrainStream {
             fadeIn: this.#firstGrain && this.#position < this.overlap ? 0 : this.overlap,
             fadeOut: this.overlap,
             playbackRate: 2 ** (this.detune / 1200),
-            onended: node => this.#sources.delete(node),
-        }).connect(this.output)
+            onended: node => {
+                if (this.#sources.delete(node)) extras.forEach(extra => extra.dispose())
+            },
+        }).connect(output)
         this.#firstGrain = false
-        this.#sources.add(source)
+        this.#sources.set(source, extras)
         source.start(time, this.#position)
-        source.stop(time + this.grainSize / rate)
+        source.stop(time + duration)
     }
 
     dispose() {
         this.clock.dispose()
-        this.#sources.forEach(source => source.dispose())
+        this.#sources.forEach((extras, source) => {
+            this.#sources.delete(source)
+            source.dispose()
+            extras.forEach(extra => extra.dispose())
+        })
         this.#sources.clear()
         this.buffer.dispose()
     }

@@ -1,3 +1,4 @@
+import SampleGrid from "./ct-synths/SampleGrid";
 import { Transport } from "tone"
 import { CtFMSynth, CtGranular, CtDuoSynth, CtSampler, CtWavetable } from "./ct-synths";
 
@@ -19,6 +20,8 @@ export const getSynthByType = (type, params, buffer) => {
             return new CtGranular(buffer, params)
         case 'sampler':
             return new CtSampler(buffer, params)
+        case 'wavegrid':
+            return new SampleGrid(buffer, params)
         case 'wavetable':
             return new CtWavetable(params)
         case 'subtractive':

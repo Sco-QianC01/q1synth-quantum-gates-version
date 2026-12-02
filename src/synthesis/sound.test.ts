@@ -10,8 +10,10 @@ jest.mock('tone', () => ({
     }),
 }));
 jest.mock('./global', () => ({
-    delay: { feedback: { rampTo: jest.fn() }, wet: { rampTo: jest.fn() } },
-    reverb: { wet: { rampTo: jest.fn() } },
+    delay: { input: {}, setColour: jest.fn(), feedback: { rampTo: jest.fn() }, wet: { rampTo: jest.fn() }, delayTime: { rampTo: jest.fn() } },
+    chorus: { wet: { rampTo: jest.fn() }, effect: { depth: 0.5 } },
+    distortion: { wet: { rampTo: jest.fn() } },
+    reverb: { wet: { rampTo: jest.fn() }, size: { rampTo: jest.fn() } },
     resetEffects: jest.fn(),
 }));
 jest.mock('./utils', () => ({
@@ -29,6 +31,20 @@ jest.mock('./utils', () => ({
 export {};
 
 const params = { n: 48, reverb: 0, delay: 0, pan: 0 };
+
+test('global tune and reference FM ratio reach attack and mutation without rescaling legacy harm', () => {
+    jest.isolateModules(() => {
+        const sound = require('./sound').default;
+        const { getSynthByType } = require('./utils');
+        sound.on({ ...params, semitone: 12, harm: 3, op2ratio: 18.5 });
+        const voice = getSynthByType.mock.results[0].value;
+        expect(voice.on.mock.calls[0][0]).toMatchObject({ n: 60, harm: 18.5 });
+        sound.mutate({ ...params, semitone: -12, harm: 3, op2ratio: 17.5 });
+        expect(voice.mutate.mock.calls[0][0]).toMatchObject({ n: 36, harm: 17.5 });
+        sound.mutate({ ...params, semitone: 0, harm: 3, op2ratio: 0 });
+        expect(voice.mutate.mock.calls[1][0]).toMatchObject({ n: 48, harm: 3 });
+    });
+});
 
 test('zero delay preserves direct sound and maximum delay remains below unity feedback', () => {
     jest.isolateModules(() => {
@@ -52,6 +68,24 @@ test('turning off the drone leaves independently held notes playing', () => {
         expect(drone.off).toHaveBeenCalledTimes(1);
         expect(note.off).not.toHaveBeenCalled();
         expect(sound.noteOff('held')).toBe(true);
+    });
+});
+
+test('independent delay time, feedback, chorus and distortion reset to legacy settings', () => {
+    jest.isolateModules(() => {
+        const { delay, chorus, distortion } = require('./global');
+        const sound = require('./sound').default;
+        sound.mutate({ ...params, delay: 0.4, dfb: 0, dtime: 1350, chorus: 0.6, chdepth: 0, distWet: 0.3 });
+        expect(delay.feedback.rampTo).toHaveBeenLastCalledWith(0, 0.05, undefined);
+        expect(delay.delayTime.rampTo).toHaveBeenLastCalledWith(1.35, 0.05, undefined);
+        expect(chorus.wet.rampTo).toHaveBeenLastCalledWith(0.6, 0.05, undefined);
+        expect(chorus.effect.depth).toBe(0);
+        expect(distortion.wet.rampTo).toHaveBeenLastCalledWith(0.3, 0.05, undefined);
+        sound.mutate({ ...params, delay: 1 });
+        expect(delay.feedback.rampTo).toHaveBeenLastCalledWith(0.85, 0.05, undefined);
+        expect(delay.delayTime.rampTo).toHaveBeenLastCalledWith('4n', 0.05, undefined);
+        expect(distortion.wet.rampTo).toHaveBeenLastCalledWith(0, 0.05, undefined);
+        expect(chorus.wet.rampTo).toHaveBeenLastCalledWith(0, 0.05, undefined);
     });
 });
 

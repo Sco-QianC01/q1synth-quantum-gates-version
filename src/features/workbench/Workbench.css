@@ -323,6 +323,10 @@
 .measure-controls output { text-align: right; color: var(--teal); min-height: 18px; font-size: 12px; font-family: monospace; }
 .measure-controls progress { width: 100%; height: 3px; border: 0; accent-color: var(--teal); background: #303030; }
 .measure-controls progress::-webkit-progress-bar { background: #303030; }.measure-controls progress::-webkit-progress-value { background: var(--teal); }
+.wb-footer a { color: inherit; text-underline-offset: 3px; }
+.workbench .group-random { padding: 0; background: transparent; color: inherit; font: inherit; border: 0; }
+.group-random svg { opacity: .65; margin-left: 3px; }
+.circuit-library { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .wb-footer { display: flex; flex-shrink: 0; justify-content: space-between; gap: 12px; padding: 7px 24px; border-top: 1px solid #585858; background: #343434; font-size: 10px; color: var(--muted); }
 @media (min-width: 1600px) { .qubits-view { grid-template-columns: 340px minmax(300px,1fr); } }
 @media (min-width: 900px) {

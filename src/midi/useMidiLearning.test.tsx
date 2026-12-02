@@ -6,15 +6,19 @@ import midi, { setActiveInput, setMidiStatus, setMidiMapping } from './midiSlice
 import quantum, { addQubit, getQuantumOutput, removeQubit } from '../quantum/quantumSlice';
 import synthesis from '../synthesis/synthesisSlice';
 import { useMidiLearning } from './useMidiLearning';
+import { factoryProject, actiasPerformancePresets } from '../project/presets';
+import { decodeProject } from '../project/project';
+import { replaceMidiMappings } from './midiSlice';
 import type { MidiTarget } from './midiMappings';
 
 jest.mock('webmidi', () => ({ WebMidi: {} }));
 
 let api: ReturnType<typeof useMidiLearning>;
+const onDrone = jest.fn();
 const onMeasure = jest.fn();
 const onAudioStart = jest.fn();
 function Harness() {
-    api = useMidiLearning({ onMeasure, onAudioStart });
+    api = useMidiLearning({ onMeasure, onDrone, onAudioStart });
     return null;
 }
 function setup() {
@@ -119,4 +123,40 @@ test('disabled inputs cannot enter learning and retired callbacks cannot change 
     view.unmount();
     act(() => callback({ controller: 80, value: 127, channel: 1 }));
     expect(onMeasure).not.toHaveBeenCalled();
+});
+
+
+test('reference CCs play both envelopes, volume, angles and edge-triggered actions after restore', () => {
+    const { store } = setup();
+    const project = factoryProject(actiasPerformancePresets[0], 0.4);
+    act(() => { store.dispatch(replaceMidiMappings(decodeProject(JSON.stringify(project)).midiMappings)); });
+    act(() => {
+        for (let cc = 0; cc <= 8; cc++) control(cc, 20 + cc);
+        control(10, 127, 2);
+        for (const value of [63, 64, 127, 0, 127]) {
+            control(9, value);
+            control(10, value);
+        }
+        control(11, 76);
+        control(12, 64);
+        control(13, 127);
+    });
+    const params = Object.values(store.getState().synthesis.params).flat();
+    ['volume', 'a', 'd', 's', 'r', 'moda', 'modd', 'mods', 'modr'].forEach((id, i) =>
+        expect(params.find(param => param.id === id)?.values[0]).toBeCloseTo((20 + i) / 127));
+    expect(store.getState().quantum.program.qubits[0].lambda).toBe(Math.PI);
+    expect(getQuantumOutput(store.getState()).blochVectors[0].z).toBeCloseTo(Math.cos(76 * Math.PI / 127));
+    expect(onDrone).toHaveBeenCalledTimes(2);
+    expect(onMeasure).toHaveBeenCalledTimes(2);
+    act(() => control(13, 64));
+    expect(store.getState().quantum.program.qubits[0].lambda).toBeCloseTo(64 / 127 * Math.PI);
+    expect(getQuantumOutput(store.getState()).blochVectors[0].y).toBeGreaterThan(0.9);
+});
+
+test.each(actiasPerformancePresets)('preserves assigned targets and occupied reference CCs in $name', preset => {
+    const custom = [{ target: 'volume' as const, controller: 10, channel: 1 }];
+    const project = factoryProject(preset, 0.4, 1, custom);
+    expect(project.midiMappings.filter(mapping => mapping.target === 'volume')).toEqual(custom);
+    expect(project.midiMappings.some(mapping => mapping.target === 'drone')).toBe(false);
+    expect(project.routes.every(route => ['theta', 'phi', 'lambda'].includes(route.component))).toBe(true);
 });

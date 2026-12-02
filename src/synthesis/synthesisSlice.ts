@@ -3,7 +3,7 @@ import type { AppThunk, RootState } from '../app/store';
 import { bundledSample, synthesisParams, genericParams, effectParams, usesSampleBuffer } from './params';
 
 // These should remain in sync
-export const synthTypes = ['fm', 'sampler', 'granular', 'wavetable', 'subtractive'] as const
+export const synthTypes = ['fm', 'sampler', 'granular', 'wavetable', 'wavegrid', 'subtractive'] as const
 export type SynthType = typeof synthTypes[number]
 
 export type GateName = 'X' | 'Y' | 'Z' | 'Rx' | 'Ry' | 'Rz' | 'H' | 'T' | 'S'
@@ -23,6 +23,7 @@ export interface Param {
     step: number
     values: number[]
     selected: boolean
+    rangeLocked?: true
 }
 
 export interface Coordinates {
@@ -101,8 +102,9 @@ export const synthesisSlice = createSlice({
                 state.params[group] = state.params[group].filter(param => !previousIds.includes(param.id));
             }
             state.params.yParams.push(...synthesisParams[action.payload]);
-            if (action.payload === 'sampler' && state.sample === 0 && !usesSampleBuffer(state.synth)) {
-                const bundledUrl = typeof window === 'undefined' ? bundledSample : new URL(bundledSample, window.location.origin).href;
+            if ((action.payload === 'sampler' || action.payload === 'wavegrid') && state.sample === 0 && !usesSampleBuffer(state.synth)) {
+                const source = action.payload === 'wavegrid' ? '/samples/actias/wt0.wav' : bundledSample;
+                const bundledUrl = typeof window === 'undefined' ? source : new URL(source, window.location.origin).href;
                 if (!state.samples.includes(bundledUrl)) state.samples.push(bundledUrl);
                 state.sample = state.samples.indexOf(bundledUrl);
             }
@@ -116,6 +118,12 @@ export const synthesisSlice = createSlice({
             if (!param || !Number.isInteger(valuesI) || valuesI < 0 ||
                 valuesI >= param.values.length || !Number.isFinite(value)) return;
             param.values[valuesI] = Math.max(0, Math.min(1, value));
+        },
+        toggleParamRangeLock: (state, { payload }: PayloadAction<string>) => {
+            const param = [...state.params.xParams, ...state.params.yParams, ...state.params.zParams].find(p => p.id === payload);
+            if (!param) return;
+            if (param.rangeLocked) delete param.rangeLocked;
+            else param.rangeLocked = true;
         },
         reverseParamRange: (state, { payload }: PayloadAction<string>) => {
             const param = [...state.params.xParams, ...state.params.yParams, ...state.params.zParams]
@@ -267,6 +275,7 @@ export const {
     setSynth,
     setParam,
     reverseParamRange,
+    toggleParamRangeLock,
     setQubit,
     setQubitAxis,
     incrementQubitBy,

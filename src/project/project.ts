@@ -15,8 +15,8 @@ export interface Project {
     synthesis: Pick<SynthesisState, 'synth' | 'params' | 'sample' | 'measureTime' | 'resetAfterMeasure'> & { sampleSource?: string };
 }
 const normalizeMidiMappings = (mappings: MidiMapping[]): MidiMapping[] =>
-    mappings.map(({ target, qubit, controller, channel }) => target === 'theta' || target === 'phi'
-        ? { target, qubit: qubit!, controller, channel } : { target, controller, channel });
+    mappings.map(({ target, qubit, controller, channel, unipolar }) => target === 'theta' || target === 'phi' || target === 'lambda'
+        ? { target, qubit: qubit!, controller, channel, ...(unipolar ? { unipolar } : {}) } : { target, controller, channel });
 
 export function encodeProject(name: string, program: QuantumProgram, routes: Routes, synthesis: SynthesisState,
     midiMappings: MidiMapping[] = []): string {
@@ -59,15 +59,29 @@ export function decodeProject(text: string): Project {
                 throw new Error(`参数 ${param.id} 无效`);
             }
             seenParams.add(param.id);
-            return { ...param, values: [...entry.values] };
+            if (entry.rangeLocked !== undefined && entry.rangeLocked !== true) throw new Error('范围锁定值无效');
+            return { ...param, values: [...entry.values], ...(entry.rangeLocked ? { rangeLocked: true as const } : {}) };
         });
     });
-    // Granular projects saved before pitch bend use the neutral default.
-    const bend = movable.get('bend');
-    if (bend && !seenParams.has(bend.id)) {
-        const group = movableGroups.find(key => params[key].some(param => param.id === bend.id))!;
-        normalizedParams[group].push(bend);
-        seenParams.add(bend.id);
+    // Version 1 has no minor version. Backfill only controls added after each engine shipped.
+    const legacyAdditions = new Set(['semitone', 'rsize', 'dcolour']);
+    if (data.synthesis.synth !== 'wavegrid') {
+        for (const id of ['dtime', 'dfb', 'chorus', 'chdepth', 'distWet']) legacyAdditions.add(id);
+    }
+    if (data.synthesis.synth === 'granular') {
+        for (const id of ['bend', 'grainrate', 'grainpan', 'cutoff', 'resonance']) legacyAdditions.add(id);
+    }
+    if (data.synthesis.synth === 'sampler') legacyAdditions.add('loopsize');
+    if (data.synthesis.synth === 'fm') {
+        for (const id of ['op2ratio', 'op3ratio', 'op3gain', 'op1fb', 'op2fb', 'op3fb']) legacyAdditions.add(id);
+    }
+    for (const group of movableGroups) {
+        for (const param of params[group]) {
+            if (!seenParams.has(param.id) && legacyAdditions.has(param.id)) {
+                normalizedParams[group].push(param);
+                seenParams.add(param.id);
+            }
+        }
     }
     if (Array.from(movable.keys()).some(id => !seenParams.has(id))) throw new Error('参数数据缺失');
     const ids = new Set(synthTypes.flatMap(synth =>

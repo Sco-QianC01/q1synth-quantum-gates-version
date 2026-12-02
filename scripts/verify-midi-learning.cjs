@@ -253,8 +253,19 @@ async function main() {
         await page.reload();
         await page.locator('.bloch-stage').waitFor();
         await tab('MIDI');
-        assert.deepEqual(await page.locator('.midi-mapping-row code').allTextContents(), ['—', '—', '—', '—']);
+        const assignedControllers = page.locator('.midi-mapping-row code');
+        assert.deepEqual(await assignedControllers.allTextContents(), Array(14).fill('—'));
         checks.legacyProject = true;
+        const reference = page.getByRole('button', { name: '补入参考 CC（通道 1）', exact: true });
+        await reference.click();
+        assert.equal(await reference.isDisabled(), true);
+        for (const [controller, label] of ['总音量', '振幅起音', '振幅衰减', '振幅维持', '振幅释放',
+            '调制起音', '调制衰减', '调制维持', '调制释放', '测量 Z', '持续音开关', 'q0 θ', 'q0 φ', 'q0 λ'].entries()) {
+            assert.equal(await row(label).locator('code').textContent(), 'CC ' + controller);
+        }
+        await cc(13, 39, 1);
+        assert.equal(await row('q0 λ').locator('output').textContent(), '39');
+        checks.referenceControllers = 14;
 
         await tab('量子比特');
         await page.getByLabel('添加量子比特', { exact: true }).click();

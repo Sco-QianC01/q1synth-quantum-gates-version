@@ -6,6 +6,10 @@ import { decodeProject, encodeProject } from './project';
 import type { Project } from './project';
 import { bundledSample } from '../synthesis/params';
 
+import { actiasExamples } from './actiasExamples';
+import { addMissingMappings, referenceMidiMappings } from '../midi/midiMappings';
+import type { MidiMapping } from '../midi/midiMappings';
+
 interface FactoryPreset {
     name: string;
     description: string;
@@ -13,9 +17,10 @@ interface FactoryPreset {
     program: QuantumProgram;
     routes: Routes;
     values: Record<string, number[]>;
-    measureTime: number;
+    measureTime?: number;
     sampleSource?: string;
     reference?: boolean;
+    midiMappings?: MidiMapping[];
 }
 
 const qubit = (id: string, theta = 0, phi = 0) => ({ id, theta, phi, lambda: 0 });
@@ -117,7 +122,7 @@ export const factoryPresets: FactoryPreset[] = [
         values: { begin: [0.24, 0.24], end: [0.78, 0.78], amp: [0.72, 0.28], oct: [0.25, 0.25],
             a: [0.23], d: [0.48], s: [0.76], r: [0.43], rate: [0.02, 0.12],
             size: [0.43, 0.66], overlap: [0.31, 0.31], pan: [0.33, 0.67],
-            hicut: [0.09, 0.012], locut: [0.009, 0.009], reverb: [0.29, 0.29] },
+            hicut: [0.032, 0.012], locut: [0.009, 0.009], reverb: [0.29, 0.29] },
         measureTime: 3.4,
         sampleSource: bundledSample,
     },
@@ -262,7 +267,50 @@ export const factoryPresets: FactoryPreset[] = [
     },
 ];
 
-export function factoryProject(preset: FactoryPreset, volume: number): Project {
+// UAT stores filter/FX depths as percentages. This engine stores control endpoints in [0, 1].
+const actiasAxes = { x: 'lambda', y: 'phi', z: 'theta' } as const;
+const actiasParamIds: Record<string, string> = {
+    vol: 'amp', op2gain: 'modi', res: 'resonance', dist: 'distWet',
+    loop: 'samplerLoop', rate: 'samplerRate', tablesize: 'gridSize',
+    rows: 'gridRows', xlfo: 'gridXRate', ylfo: 'gridYRate',
+};
+const percentage = new Set(['cutoff', 'res', 'reverb', 'delay', 'chorus', 'chdepth', 'crush', 'locut', 'dist', 'rsize', 'dcolour']);
+
+// Separate catalogue so existing reference patches and saved slot names retain their meaning.
+export const actiasPerformancePresets: FactoryPreset[] = actiasExamples.map(example => {
+    const params = Object.values(synthReducer(undefined, setSynth(example.synth)).params).flat();
+    const values: Record<string, number[]> = {};
+    for (const [key, endpoints] of Object.entries(example.ranges)) {
+        const id = actiasParamIds[key] ?? key;
+        const param = params.find(item => item.id === id)!;
+        values[id] = endpoints.map(value => {
+            if (percentage.has(key)) return value / 100;
+            if (key === 'hicut') return 1 - value / 100;
+            const physical = key === 'dfb' ? value / 100 : value;
+            return Math.min(1, Math.max(0, (physical - param.min) / (param.max - param.min)));
+        });
+    }
+    example.envelopes.forEach((envelope, index) => {
+        ['a', 'd', 's', 'r'].forEach((key, i) => {
+            const id = index ? 'mod' + key : key;
+            values[id] = [envelope[i] / params.find(param => param.id === id)!.max];
+        });
+    });
+    const [theta, phi, lambda] = example.angles;
+    return {
+        name: example.name, description: 'Actias UAT 演奏工程', synth: example.synth,
+        program: { qubits: [{ id: 'q0', theta, phi, lambda }], gates: [] },
+        routes: Object.entries(example.axes).map(([key, component]) => ({
+            param: actiasParamIds[key] ?? key, qubit: 'q0', component: actiasAxes[component],
+        })),
+        values, measureTime: example.seconds,
+        sampleSource: example.sample && '/samples/actias/' + example.sample,
+        midiMappings: referenceMidiMappings('q0'),
+    };
+});
+
+export function factoryProject(preset: FactoryPreset, volume: number, currentMeasureTime = 1,
+    currentMappings: MidiMapping[] = []): Project {
     const baseline = synthReducer(undefined, setSynth(preset.synth));
     const params = Object.fromEntries(Object.entries(baseline.params).map(([group, entries]) =>
         [group, entries.map(param => ({
@@ -270,8 +318,9 @@ export function factoryProject(preset: FactoryPreset, volume: number): Project {
         }))]));
     const samples = preset.sampleSource ? [preset.sampleSource] : baseline.samples;
     return decodeProject(encodeProject(preset.name, preset.program, preset.routes, {
-        ...baseline, params, samples, sample: preset.sampleSource ? 0 : baseline.sample, measureTime: preset.measureTime,
-    }));
+        ...baseline, params, samples, sample: preset.sampleSource ? 0 : baseline.sample, measureTime: preset.measureTime ?? currentMeasureTime,
+    }, preset.midiMappings && addMissingMappings(currentMappings.filter(mapping => !mapping.qubit ||
+        preset.program.qubits.some(qubit => qubit.id === mapping.qubit)), preset.midiMappings)));
 }
 
 export const presetSlots = Array.from({ length: 8 }, (_, i) => i + 1);

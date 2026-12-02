@@ -5,6 +5,7 @@ class Sampler extends BaseSynth {
     #duration;
     #start = 0;
     #end = 1;
+    #size = 1;
     #note = 60;
     #speed = 1;
     #oneShotEnd = Infinity;
@@ -22,7 +23,8 @@ class Sampler extends BaseSynth {
 
     #applyRegion() {
         this.synth.loopStart = this.#start * this.#duration;
-        this.synth.loopEnd = Math.max(this.#end, this.#start + 0.01) * this.#duration;
+        const legacyEnd = Math.max(this.#end, this.#start + 0.01);
+        this.synth.loopEnd = Math.min(legacyEnd, this.#start + this.#size) * this.#duration;
     }
 
     #rate() {
@@ -66,6 +68,10 @@ class Sampler extends BaseSynth {
     }
 
     set samplerRate(value) { this.#speed = value; }
+    set loopsize(value) {
+        this.#size = Math.max(0.001, Math.min(1, value));
+        this.#applyRegion();
+    }
     set samplerLoop(value) { this.synth.loop = value === 1; }
 
     #rampRate(time, lag) {

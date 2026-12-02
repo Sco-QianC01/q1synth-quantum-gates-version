@@ -13,7 +13,8 @@ class Granular extends BaseSynth {
     clock
     
     constructor(buffer, params) {
-        super(params)
+        // The upper stop is fully open, so migrated patches retain their original bandwidth.
+        super(params?.cutoff === 16000 ? { ...params, cutoff: context.sampleRate / 2 } : params)
         this.#bufferLength = buffer.duration || buffer.length/context.sampleRate
         this.#initGraph(buffer)
     }
@@ -36,7 +37,7 @@ class Granular extends BaseSynth {
     #formatParams(params) {
         return {
             ...params,
-            note: params.n || this.#n
+            note: params.n ?? this.#n
         }
     }
 
@@ -107,6 +108,12 @@ class Granular extends BaseSynth {
         this.sizeRamp.setValueAtTime(size, this.time)
     }
     set direction(value) { this.synth.set({reverse: value < 0})}
+    set grainrate(value) { this.synth.set({ density: value }) }
+    set grainpan(value) { this.synth.set({ spread: value }) }
+    _cutoff(value, time, lag) {
+        super._cutoff(value >= 16000 ? context.sampleRate / 2 : value, time, lag)
+    }
+    _cutoff = this._cutoff.bind(this)
 
     // Speed at which the playback moves through the buffer, overwritten by snap
     _rate(value, time, lag = 0.1) { 

@@ -10,16 +10,17 @@ import { CcxControl, gateControlCount, operationWires, quantumGateNames, Quantum
 import { directionThreshold, getOutputAngles, identityRotation } from '../../quantum/rotation';
 import { useMeasurement } from '../../quantum/useMeasurement';
 import { components, Component, Route, setRoute, disconnectRoute, moveRoute, toggleRouteLock, replaceRoutes, formatQuantumParams, sourceValue } from '../../patching/patchingSlice';
-import { loadState, setSynth, setParam, reverseParamRange, setSample, setMeasureTime, setResetAfterMeasure, updateSamples, synthTypes, SynthType, Param } from '../../synthesis/synthesisSlice';
+import { loadState, setSynth, setParam, reverseParamRange, toggleParamRangeLock, setSample, setRandomisedParams, setMeasureTime, setResetAfterMeasure, updateSamples, synthTypes, SynthType, Param } from '../../synthesis/synthesisSlice';
 import { scaleParamValue } from '../../synthesis/mapping';
 import { effectParams, genericParams, synthesisParams, usesSampleBuffer } from '../../synthesis/params';
 import { noteOn, noteOff, allNotesOff } from '../../performance/actions';
 import { usePerformanceInput } from '../../performance/usePerformanceInput';
 import { decodeProject, encodeProject, Project, storageKey } from '../../project/project';
 import { setProjectName, setSavedProject, markStorageRead } from '../../project/projectSlice';
-import { factoryPresets, factoryProject, presetSlots, presetSlotKey, presetSlotName } from '../../project/presets';
+import { actiasPerformancePresets, factoryPresets, factoryProject, presetSlots, presetSlotKey, presetSlotName } from '../../project/presets';
 import BlochView from './BlochView';
 import MidiMappingPanel from './MidiMappingPanel';
+import CircuitLibrary from './CircuitLibrary';
 import SampleWaveform from './SampleWaveform';
 import WavetablePanel from './WavetablePanel';
 import { usePointerDrag } from './usePointerDrag';
@@ -33,11 +34,11 @@ const tabs = [
     { id: 'sound', label: '声音', icon: faWaveSquare },
     { id: 'midi', label: 'MIDI', icon: faPlug },
 ] as const;
-const synthLabels: Record<SynthType, string> = { fm: 'FM', sampler: '采样器', granular: '颗粒', wavetable: '波表', subtractive: '减法' };
+const synthLabels: Record<SynthType, string> = { fm: 'FM', sampler: '采样器', granular: '颗粒', wavetable: '波表', wavegrid: '采样波表', subtractive: '减法' };
 const keyLabels = ['Z', 'S', 'X', 'D', 'C', 'V', 'G', 'B', 'H', 'N', 'J', 'M', 'Q', '2', 'W', '3', 'E', 'R', '5', 'T', '6', 'Y', '7', 'U', ''];
 const noteNames = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 const componentLabels: Record<Component, string> = {
-    x: 'x', y: 'y', z: 'z', p1: 'P(1)', radius: 'r', gesture: '拖动',
+    x: 'x', y: 'y', z: 'z', theta: 'θ', phi: 'φ', lambda: 'λ', p1: 'P(1)', radius: 'r', gesture: '拖动',
     gestureX: '横拖', gestureUp: '上拖', gestureDown: '下拖',
 };
 const directionArrows: Partial<Record<Component, string>> = { gestureX: '↔', gestureUp: '↑', gestureDown: '↓' };
@@ -45,10 +46,17 @@ const labelComponent = (component: Component) => componentLabels[component];
 type PatchSource = Pick<Route, 'qubit' | 'component'>;
 type PatchLead = PatchSource & { from?: string };
 type DragItem = { kind: 'new'; gate: QuantumGate } | { kind: 'gate'; operation: QuantumOperation; controlPoint?: CcxControl }
-    | { kind: 'patch'; source: PatchLead };
+    | { kind: 'jack'; param: string } | { kind: 'patch'; source: PatchLead };
 type DropTarget = { kind: 'circuit'; target: string; before?: string; cell: string; edge: 'left' | 'right' | 'center' }
     | { kind: 'patch'; param: string } | { kind: 'patch-output'; output: PatchSource } | { kind: 'patch-disconnect' };
 const isRotationGate = (gate: QuantumGate) => gate === 'Rx' || gate === 'Ry' || gate === 'Rz';
+const gateDescriptions: Record<QuantumGate, string> = {
+    X: '交换 |0⟩ 和 |1⟩', Y: '绕 Y 轴旋转半周', Z: '将 |1⟩ 的相位翻转',
+    H: '在计算基和叠加基之间切换', S: '给 |1⟩ 增加 90° 相位', T: '给 |1⟩ 增加 45° 相位',
+    Rx: '绕 X 轴旋转指定角度', Ry: '绕 Y 轴旋转指定角度', Rz: '绕 Z 轴旋转指定角度',
+    CX: '控制位为 1 时翻转目标位', CZ: '两个位都为 1 时翻转该振幅的相位',
+    CCX: '两个控制位都为 1 时翻转目标位', SWAP: '交换两个量子位的状态',
+};
 const probabilityEpsilon = 1e-12;
 
 function probabilityText(probability: number, fixed = false) {
@@ -111,6 +119,7 @@ export default function Workbench() {
     const [onlyCurrentCables, setOnlyCurrentCables] = useState(false);
     const [showFullControls, setShowFullControls] = useState(false);
     const [patchSource, setPatchSource] = useState<PatchLead | null>(null);
+    const [pendingJack, setPendingJack] = useState<string | null>(null);
     const gateTools = useRef<HTMLDivElement>(null);
     const circuitScroll = useRef<HTMLDivElement>(null);
     const workbenchContent = useRef<HTMLDivElement>(null);
@@ -152,6 +161,9 @@ export default function Workbench() {
     const samplesEnabled = usesSampleBuffer(synthesis.synth);
     const sampler = synthesis.synth === 'sampler';
     const measuring = !!quantum.transition;
+    const phaseScale = quantum.transition && !quantum.transition.fromProjected
+        ? 1 - quantum.transition.progress : Number(!quantum.measurement);
+    const phaseDegrees = Math.abs(active.lambda) * phaseScale * 180 / Math.PI;
     const measurementPhase = quantum.transition?.phase === 'resetting' ? '归零' : '测量';
     const midiMappings = (midi.mappings || []).filter(mapping =>
         !mapping.qubit || program.qubits.some(qubit => qubit.id === mapping.qubit));
@@ -173,6 +185,13 @@ export default function Workbench() {
         return { control: first, control2: remaining.includes(control2) ? control2 : remaining[0] };
     };
     const controlsByGate = selectedControls(gate, active.id);
+    const changePhase = (id: string, delta: number) => dispatch((dispatch, getState) => {
+        const state = getState().quantum;
+        const current = state.program.qubits.find(qubit => qubit.id === id);
+        if (!current || state.transition) return;
+        const start = state.measurement ? 0 : Math.abs(current.lambda);
+        dispatch(setQubitAngle({ id, axis: 'lambda', value: Math.min(Math.PI, Math.max(0, start + delta)) }));
+    });
     const qubitLabel = (id: string) => `q${program.qubits.findIndex(qubit => qubit.id === id)}`;
     const canSubmitGate = program.qubits.length > controlCount &&
         (!rotating || (angle.trim() !== '' && Number.isFinite(Number(angle)))) &&
@@ -199,34 +218,35 @@ export default function Workbench() {
         program.qubits.some(item => item.id === qubit) &&
         (!from || routes.some(route => route.param === from && !route.locked && route.qubit === qubit && route.component === component));
     const connectSource = ({ qubit, component, from }: PatchLead, param: string) => {
-        if (!canUseSource({ qubit, component, from }) || !params.some(p => p.id === param) ||
+        if (!canUseSource({ qubit, component, from }) || !params.some(p => p.id === param && !p.rangeLocked) ||
             routes.some(route => route.param === param && route.locked)) return;
         if (from) dispatch(moveRoute({ from, to: param }));
         else dispatch(setRoute({ param, qubit, component }));
-        setPatchSource(null);
+        setPatchSource(null); setPendingJack(null);
     };
     const disconnectCable = (source: PatchLead) => {
         if (source.from && canUseSource(source)) dispatch(disconnectRoute(source.from));
-        setPatchSource(null);
+        setPatchSource(null); setPendingJack(null);
     };
     const drag = usePointerDrag<DragItem, DropTarget>((item, x, y) => {
         const element = document.elementFromPoint(x, y);
-        if (item.kind === 'patch') {
-            if (item.source.from) {
-                if (element?.closest('[data-patch-disconnect]')) return { kind: 'patch-disconnect' };
+        if (item.kind === 'jack' || item.kind === 'patch') {
+            if (item.kind === 'jack' || item.source.from) {
+                if (item.kind === 'patch' && element?.closest('[data-patch-disconnect]')) return { kind: 'patch-disconnect' };
                 const output = element?.closest<HTMLElement>('[data-output-qubit]');
                 const { outputQubit, component } = output?.dataset ?? {};
                 if (outputQubit && components.includes(component as Component)) {
                     return { kind: 'patch-output', output: { qubit: outputQubit, component: component as Component } };
                 }
             }
+            if (item.kind === 'jack') return null;
             const param = element?.closest<HTMLElement>('[data-patch-param]')?.dataset.patchParam;
-            return param && !routes.some(route => route.param === param && route.locked) ? { kind: 'patch', param } : null;
+            return param && !rangeLocked(param) && !routes.some(route => route.param === param && route.locked) ? { kind: 'patch', param } : null;
         }
         const cell = element?.closest<HTMLElement>('[data-circuit-cell]');
         const row = element?.closest<HTMLElement>('[data-wire]')?.dataset.wire;
         if (row === undefined) return null;
-        if (item.kind === 'gate' && item.operation.gate === 'CCX' && (item.controlPoint || !cell)) {
+        if (item.kind === 'gate' && (item.controlPoint || (item.operation.gate === 'CCX' && !cell))) {
             const column = program.gates.findIndex(gate => gate.id === item.operation.id);
             return column < 0 ? null : {
                 kind: 'circuit', target: row, cell: String(column), before: item.operation.id, edge: 'center',
@@ -241,6 +261,10 @@ export default function Workbench() {
             before: program.gates[column + Number(after)]?.id,
         };
     }, (item, drop) => {
+        if (item.kind === 'jack') {
+            if (drop.kind === 'patch-output') connectSource(drop.output, item.param);
+            return;
+        }
         if (item.kind === 'patch') {
             if (drop.kind === 'patch') connectSource(item.source, drop.param);
             if (drop.kind === 'patch-output' && item.source.from && canUseSource(item.source)) {
@@ -268,9 +292,10 @@ export default function Workbench() {
             ...selectedControls(item.gate, target),
             angle: isRotationGate(item.gate) ? angleValue * (Math.PI / 180) : undefined }));
     }, (item, x, y) => {
-        const across = item.kind !== 'patch' && scrollAtEdge(circuitScroll.current, x, y, true);
-        const panel = item.kind === 'patch' && scrollAtEdge(performanceSide.current, x, y);
-        const spheres = item.kind === 'patch' && scrollAtEdge(blochGrid.current, x, y);
+        const patching = item.kind === 'patch' || item.kind === 'jack';
+        const across = !patching && scrollAtEdge(circuitScroll.current, x, y, true);
+        const panel = patching && scrollAtEdge(performanceSide.current, x, y);
+        const spheres = patching && scrollAtEdge(blochGrid.current, x, y);
         const down = !panel && !spheres && scrollAtEdge(workbenchContent.current, x, y);
         return across || panel || spheres || down;
     });
@@ -290,6 +315,7 @@ export default function Workbench() {
     };
     const midiLearning = useMidiLearning({
         onMeasure: () => { void measure(); },
+        onDrone: () => setDrone(value => !value),
         onAudioStart: () => { void arm(); },
     });
     const cancelMidiLearning = midiLearning.cancel;
@@ -333,7 +359,7 @@ export default function Workbench() {
         dispatch(replaceRoutes(project.routes));
         dispatch(replaceMidiMappings(project.midiMappings));
         drag.cancel();
-        setPatchSource(null);
+        setPatchSource(null); setPendingJack(null);
         setEditingGateId(null);
         setSelected(project.program.qubits[0].id);
         dispatch(setProjectName(project.name));
@@ -414,13 +440,19 @@ export default function Workbench() {
         aria-valuetext={displayValue === undefined ? undefined : String(displayValue)}
         aria-label={`${param.type}${suffix}`} onChange={event => dispatch(setParam({ id: param.id, valuesI: endpoint, value: Number(event.target.value) }))} />;
     const params = [...synthesis.params.xParams, ...synthesis.params.yParams, ...synthesis.params.zParams];
+    const rangeLocked = (id: string) => params.some(param => param.id === id && param.rangeLocked);
+    const randomizeGroup = (label: string, group: Param[]) => <button className="group-random" type="button"
+        aria-label={`随机化${label}范围`} title="随机调整此组未锁定的 A/B 范围" onClick={() => {
+            const unlocked = group.filter(param => !rangeLocked(param.id) && !routes.some(route => route.param === param.id && route.locked));
+            dispatch(setRandomisedParams(unlocked.map(param => ({ id: param.id, values: param.values.map(() => Math.random()) }))));
+        }}>{label} <FontAwesomeIcon icon={faDice} /></button>;
     const patchBatchControls = (restrictToCurrent: boolean) => {
-        const candidates = params.filter(param => param.values[0] !== param.values[1] &&
+        const candidates = params.filter(param => !param.rangeLocked && param.values[0] !== param.values[1] &&
             !routes.some(route => route.param === param.id));
         const removable = new Set(routes.filter(route => !route.locked &&
             (!restrictToCurrent || route.qubit === active.id) &&
             params.some(param => param.id === route.param)).map(route => route.param));
-        const settlePatch = () => { drag.cancel(); setPatchSource(null); };
+        const settlePatch = () => { drag.cancel(); setPatchSource(null); setPendingJack(null); };
         return <>
             <button type="button" disabled={!candidates.length} title="把有 A/B 范围的空端子接到当前球"
                 onClick={() => {
@@ -442,11 +474,12 @@ export default function Workbench() {
     };
     const primaryParamIds = new Set([synthesis.synth === 'granular' ? 'bend' : 'n', ...synthesisParams[synthesis.synth].slice(0, 2).map(param => param.id),
         'bend', 'amp', 'pan', 'reverb', ...routes.map(route => route.param)]);
-    const connecting = !!selectedSource || preview?.item.kind === 'patch';
+    const connecting = !!pendingJack || !!selectedSource || preview?.item.kind === 'patch' || preview?.item.kind === 'jack';
     const canDisconnect = Boolean(selectedSource?.from || (preview?.item.kind === 'patch' && preview.item.source.from));
     const visibleCable = selectedSource?.from && (!onlyCurrentCables || selectedSource.qubit === active.id)
         ? selectedSource : null;
     const focusCable = ({ param, qubit, component }: Route) => {
+        setPendingJack(null);
         if (routes.some(route => route.param === param && route.locked)) return;
         const jack = Array.from(patchBoard.current?.querySelectorAll<HTMLButtonElement>('[data-cable-input]') ?? [])
             .find(button => button.dataset.cableInput === param);
@@ -474,7 +507,8 @@ export default function Workbench() {
                     title={component === 'gesture' ? '旋转角度，0° 到 180°' : undefined}
                     onPointerDown={event => drag.start(event, { kind: 'patch', source: { qubit, component } })}
                     onClick={() => {
-                        if (selectedSource?.from) connectSource({ qubit, component }, selectedSource.from);
+                        if (pendingJack) connectSource({ qubit, component }, pendingJack);
+                        else if (selectedSource?.from) connectSource({ qubit, component }, selectedSource.from);
                         else setPatchSource(armed ? null : { qubit, component });
                     }}>
                     {labelComponent(component)}</button>;
@@ -503,17 +537,20 @@ export default function Workbench() {
                 data-cable-input={live ? param.id : undefined}
                 data-cable-active={(live && visibleCable?.from === param.id) || undefined}
                 style={live && route ? { color: cableColors[program.qubits.findIndex(qubit => qubit.id === route.qubit)] } : undefined}
-                aria-pressed={live && cable ? visibleCable?.from === param.id : undefined}
-                aria-disabled={!!route?.locked || (!connecting && !(live && cable))}
+                aria-pressed={cable ? selectedSource?.from === param.id : pendingJack === param.id}
+                aria-disabled={!!(route?.locked || param.rangeLocked)}
                 onPointerDown={event => {
-                    if (live && cable && !route?.locked && !selectedSource) drag.start(event, { kind: 'patch', source: cable });
+                    if (route?.locked || param.rangeLocked || selectedSource) return;
+                    if (cable) drag.start(event, { kind: 'patch', source: cable });
+                    else drag.start(event, { kind: 'jack', param: param.id });
                 }}
                 onClick={() => {
-                    if (live && route && (!selectedSource || selectedSource.from === param.id)) focusCable(route);
+                    if (route && (!selectedSource || selectedSource.from === param.id)) focusCable(route);
                     else if (selectedSource) connectSource(selectedSource, param.id);
+                    else if (!route && !param.rangeLocked) setPendingJack(pendingJack === param.id ? null : param.id);
                 }}
                 onKeyDown={event => {
-                    if (live && cable && (event.key === 'Delete' || event.key === 'Backspace')) {
+                    if (cable && (event.key === 'Delete' || event.key === 'Backspace')) {
                         event.preventDefault();
                         disconnectCable(cable);
                     }
@@ -525,15 +562,15 @@ export default function Workbench() {
                 data-drop-active={(hovered?.kind === 'patch' && hovered.param === param.id) || undefined}>
                 <div className="route-name">{!live && jack}
                     <span>{param.type}</span><output aria-label={live ? `${param.type}当前值` : undefined}>{Number(output.toFixed(2))}</output>
-                    {jacks && route && (!live || showFullControls || route.locked) && <button type="button" className="route-lock"
-                        aria-label={`锁定${param.type}接线`} aria-pressed={!!route.locked}
-                        title={route.locked ? '解锁接线' : '锁定接线'}
-                        onClick={() => { setPatchSource(null); dispatch(toggleRouteLock(param.id)); }}>
-                        <FontAwesomeIcon icon={route.locked ? faLock : faLockOpen} />
+                    {(!live || showFullControls || route?.locked || param.rangeLocked) && <button type="button" className="route-lock"
+                        aria-label={`锁定${param.type}${route ? '接线' : '范围'}`} aria-pressed={!!(route?.locked || param.rangeLocked)}
+                        title={route?.locked || param.rangeLocked ? '解除锁定' : '锁定自动接线与随机范围'}
+                        onClick={() => { setPatchSource(null); setPendingJack(null); dispatch(route && !param.rangeLocked ? toggleRouteLock(param.id) : toggleParamRangeLock(param.id)); }}>
+                        <FontAwesomeIcon icon={route?.locked || param.rangeLocked ? faLock : faLockOpen} />
                     </button>}
                 </div>
                 <div className="route-source">
-                <select aria-label={`${param.type}来源`} disabled={route?.locked} value={route ? `${route.qubit}:${route.component}` : ''}
+                <select aria-label={`${param.type}来源`} disabled={route?.locked || param.rangeLocked} value={route ? `${route.qubit}:${route.component}` : ''}
                     onChange={event => {
                         if (!event.target.value) dispatch(disconnectRoute(param.id));
                         else {
@@ -575,20 +612,166 @@ export default function Workbench() {
         <legend>{title}</legend>
         {synthesis.params[group].map(param => <label key={param.id}>{param.type}{paramSlider(param, 0, title)}<output>{scaleParamValue(param, param.values[0])}{param.id.endsWith('s') ? '' : ' s'}</output></label>)}
     </fieldset>;
+    const soundPanel = () => <section className="sound-view" aria-label={`${synthLabels[synthesis.synth]}声音设置`}>
+        <section className="sound-section" aria-label="音源参数">
+            <header><h2>{randomizeGroup('音源参数', synthesisParams[synthesis.synth])}</h2>
+                {samplesEnabled && <label className="sample-select">采样<select aria-label="采样" value={synthesis.sample} onChange={event => dispatch(setSample(Number(event.target.value)))}>
+                    {synthesis.samples.map((url, i) => <option key={url} value={i}>{sampleName(url)}</option>)}</select></label>}
+            </header>
+            {(synthesis.synth === 'wavetable' || synthesis.synth === 'wavegrid') && <label className="sample-mode">波表方式
+                <select aria-label="波表方式" value={synthesis.synth} onChange={event => { setPatchSource(null); setPendingJack(null); dispatch(setSynth(event.target.value as SynthType)); }}>
+                    <option value="wavetable">内建波形</option><option value="wavegrid">二维采样</option>
+                </select>
+            </label>}
+            {synthesis.synth === 'wavegrid' && synthesis.sampleError && <button type="button" onClick={() => dispatch(setSample(synthesis.sample))}>重新载入波表</button>}
+            {sampler && <label className="sample-mode">触发方式<select aria-label="采样触发方式"
+                value={values.samplerLoop} disabled={routes.some(route => route.param === 'samplerLoop')}
+                onChange={event => dispatch(setParam({ id: 'samplerLoop', valuesI: 0, value: Number(event.target.value) }))}>
+                <option value={0}>单次</option><option value={1}>循环</option>
+            </select></label>}
+            {(sampler || synthesis.synth === 'granular') && <SampleWaveform source={synthesis.samples[synthesis.sample]} failed={synthesis.sampleError}
+                begin={values.begin} end={values.end} looping={!sampler || values.samplerLoop === 1}
+                mapped={{
+                    begin: routes.some(route => route.param === 'begin'),
+                    end: routes.some(route => route.param === 'end'),
+                }}
+                onChange={(id, value) => dispatch(setParam({ id, valuesI: 0, value }))}
+                onRetry={() => dispatch(setSample(synthesis.sample))} />}
+            {synthesis.synth === 'wavetable' && <WavetablePanel table={values.waveTable === 1 ? 1 : 0}
+                position={values.wavePosition} mappedTable={routes.some(route => route.param === 'waveTable')}
+                mappedPosition={routes.some(route => route.param === 'wavePosition')}
+                onChange={(id, value) => dispatch(setParam({ id, valuesI: 0, value }))} />}
+            {patchRows(false, false, false, synthesisParams[synthesis.synth])}
+        </section>
+        <div className="sound-envelopes">{envelope('envParams', '振幅包络')}{synthesis.synth === 'fm' && envelope('modEnvParams', '调制包络')}</div>
+        <section className="sound-section" aria-label="音高与增益">
+            <header><h2>{randomizeGroup('音高与增益', genericParams)}</h2></header>
+            {patchRows(false, false, false, genericParams)}
+        </section>
+        <section className="sound-section" aria-label="效果">
+            <header><h2>{randomizeGroup('效果', effectParams)}</h2></header>
+            {patchRows(false, false, false, effectParams)}
+        </section>
+    </section>;
+    const circuitPanel = () => <section className="circuit-view">
+        <header><h2>电路编排</h2><CircuitLibrary program={program} onLoad={next => { dispatch(replaceProgram(next)); setEditingGateId(null); }} /><span>{program.gates.length} / 128</span></header>
+        <div className="gate-palette" role="group" aria-label="量子门库">
+            {quantumGateNames.map(item => <button type="button" key={item} aria-label={`门库 ${item}`}
+                title={gateDescriptions[item]} disabled={program.gates.length >= 128 || program.qubits.length <= gateControlCount(item)}
+                onPointerDown={event => drag.start(event, { kind: 'new', gate: item })}
+                onClick={() => {
+                    setEditingGateId(null);
+                    setGate(item);
+                    gateTools.current?.querySelector('select')?.focus();
+                }}>{item}</button>)}
+        </div>
+        <p className="editor-hint">拖门到线路或格子的两侧。CCX 的控制点也可拖动，放到同门的端点上会交换线路。</p>
+        <div className="circuit-scroll" ref={circuitScroll} tabIndex={0} aria-label="量子电路线路">
+            <div className="circuit-wires" style={{ minWidth: 64 + (program.gates.length + 1) * 66 }}>
+                {program.gates.map((operation, i) => {
+                    if (!operation.control) return null;
+                    const wires = operationWires(operation).map(id => program.qubits.findIndex(q => q.id === id));
+                    const from = Math.min(...wires);
+                    const to = Math.max(...wires);
+                    return <span aria-hidden="true" key={operation.id} className="circuit-connection"
+                        style={{ left: 64 + i * 66 + 33, top: from * 52 + 26, height: (to - from) * 52 }} />;
+                })}
+                {program.qubits.map((qubit, i) => {
+                    const highlight = (column: number) => hovered?.kind === 'circuit' && hovered.target === qubit.id &&
+                        hovered.cell === String(column) ? hovered.edge : undefined;
+                    return <div className="circuit-wire" key={qubit.id} data-wire={qubit.id}><strong>q{i}</strong>
+                        {program.gates.map((operation, gateIndex) => {
+                            const controlPoint = operation.control === qubit.id ? 'control' :
+                                operation.control2 === qubit.id ? 'control2' : undefined;
+                            return <span key={operation.id} data-circuit-cell={gateIndex} data-drop-edge={highlight(gateIndex)}
+                                className={`wire-cell${controlPoint ? ' control' : ''}`}>
+                                {operation.target === qubit.id && <button type="button" className="wire-gate"
+                                    aria-label={`从电路图编辑门 ${gateIndex + 1}`} aria-pressed={editingGate?.id === operation.id}
+                                    onPointerDown={event => drag.start(event, { kind: 'gate', operation })}
+                                    onClick={() => editGate(operation)}>{operation.gate === 'SWAP' ? '×' : operation.gate}</button>}
+                                {controlPoint && <button type="button" className="wire-control"
+                                    aria-label={`第 ${gateIndex + 1} 门控制点 ${controlPoint === 'control' ? 1 : 2}`}
+                                    title="拖到另一线路" onPointerDown={event => drag.start(event, { kind: 'gate', operation, controlPoint })}
+                                    onClick={() => editGate(operation)}>{operation.gate === 'SWAP' ? '×' : '●'}</button>}
+                            </span>;
+                        })}
+                        <span className="wire-cell wire-end" data-circuit-cell={program.gates.length}
+                            data-drop-edge={highlight(program.gates.length)} title={`追加到 q${i}`} aria-hidden="true">+</span>
+                    </div>;
+                })}
+            </div>
+        </div>
+        <div className="gate-tools" ref={gateTools}>
+            {editingGate && <span className="gate-edit-status">编辑第 {editingGateIndex + 1} 门</span>}
+            <label>量子门<select aria-label="量子门" value={gate} onChange={event => setGate(event.target.value as QuantumGate)}>{quantumGateNames.map(item => <option key={item}>{item}</option>)}</select></label>
+            <label>目标<select aria-label="目标量子比特" value={active.id} onChange={event => setSelected(event.target.value)}>{program.qubits.map((qubit, i) => <option key={qubit.id} value={qubit.id}>q{i}</option>)}</select></label>
+            {controlCount > 0 && <label>{gate === 'SWAP' ? '交换位' : controlCount === 2 ? '控制 1' : '控制'}
+                <select aria-label={gate === 'SWAP' ? '交换量子比特' : '控制量子比特'} value={controlsByGate.control ?? ''} onChange={event => setControl(event.target.value)}>
+                    {program.qubits.filter(q => q.id !== active.id).map(qubit => <option key={qubit.id} value={qubit.id}>{qubitLabel(qubit.id)}</option>)}
+                </select></label>}
+            {controlCount === 2 && <label>控制 2
+                <select aria-label="第二控制量子比特" value={controlsByGate.control2 ?? ''} onChange={event => setControl2(event.target.value)}>
+                    {program.qubits.filter(q => q.id !== active.id && q.id !== controlsByGate.control)
+                        .map(qubit => <option key={qubit.id} value={qubit.id}>{qubitLabel(qubit.id)}</option>)}
+                </select></label>}
+            {rotating && <label>角度 °<input aria-label="电路旋转角度滑轨" type="range" min="-360" max="360" step="1"
+                value={Number(angle) || 0} onChange={event => {
+                    const degrees = Number(event.target.value);
+                    setAngle(String(degrees));
+                    if (editingGate && editingGate.gate === gate) dispatch(updateGate({ ...editingGate, angle: degrees * Math.PI / 180 }));
+                }} /><input aria-label="量子门角度" type="number" value={angle} onChange={event => setAngle(event.target.value)} /></label>}
+            <button aria-label={editingGate ? '应用修改' : '添加量子门'} disabled={!canSubmitGate} onClick={submitGate}>
+                {editingGate ? '应用修改' : <><FontAwesomeIcon icon={faPlus} /> 添加</>}
+            </button>
+            {editingGate ? <button onClick={() => setEditingGateId(null)}>取消修改</button> : <button onClick={() => {
+                if (program.gates.length && !window.confirm('载入 Bell 电路将替换当前电路，是否继续？')) return;
+                dispatch(replaceProgram({ qubits: [{ id: 'q0', theta: 0, phi: 0, lambda: 0 }, { id: 'q1', theta: 0, phi: 0, lambda: 0 }], gates: [{ id: 'bell-h', gate: 'H', target: 'q0' }, { id: 'bell-cx', gate: 'CX', control: 'q0', target: 'q1' }] }));
+                dispatch(replaceRoutes(routes.filter(route => route.qubit === 'q0' || route.qubit === 'q1')));
+            }}>Bell</button>}
+        </div>
+        <ol className="gate-list">{program.gates.map((operation, i) => <li key={operation.id}>
+            <span className="gate-number">{String(i + 1).padStart(2, '0')}</span>
+            <button type="button" className="gate-list-edit" aria-label={`编辑门 ${i + 1}`} aria-pressed={editingGate?.id === operation.id}
+                onClick={() => editGate(operation)}>{operation.gate}</button>
+            <span>{operation.control ? `${operationWires(operation).slice(0, -1).map(qubitLabel).join(' + ')} ${operation.gate === 'SWAP' ? '↔' : '→'} ` : ''}
+                {qubitLabel(operation.target)}{operation.angle !== undefined ? ` · ${(operation.angle * 180 / Math.PI).toFixed(1)}°` : ''}</span>
+            <button aria-label={`上移门 ${i + 1}`} title="上移" disabled={i === 0} onClick={() => dispatch(moveGate({ id: operation.id, direction: -1 }))}><FontAwesomeIcon icon={faArrowUp} /></button>
+            <button aria-label={`下移门 ${i + 1}`} title="下移" disabled={i === program.gates.length - 1} onClick={() => dispatch(moveGate({ id: operation.id, direction: 1 }))}><FontAwesomeIcon icon={faArrowDown} /></button>
+            <button aria-label={`删除门 ${i + 1}`} title="删除门" onClick={() => {
+                dispatch(removeGate(operation.id));
+                if (editingGateId === operation.id) setEditingGateId(null);
+            }}><FontAwesomeIcon icon={faTrash} /></button>
+        </li>)}</ol>
+    </section>;
     let whiteIndex = 0;
     const previewSource = preview?.item.kind === 'patch' ? preview.item.source : undefined;
     const previewColor = tab === 'qubits' && previewSource
         ? cableColors[program.qubits.findIndex(qubit => qubit.id === previewSource.qubit)] : undefined;
     return <div className={`workbench${performing ? ' workbench--perform' : ''}${onStage ? ' workbench--stage' : ''}`} {...drag.handlers}
         onKeyDown={event => {
-            if (event.key === 'Escape' && (preview || selectedSource)) {
+            if ((event.key === 'Backspace' || event.key === 'Delete') && !event.defaultPrevented &&
+                !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && !event.repeat &&
+                !(event.target as HTMLElement).closest('input, select, textarea, [contenteditable="true"]')) {
+                if (tab === 'circuit' && editingGate && (event.target as HTMLElement).closest('.circuit-view')) {
+                    event.preventDefault();
+                    dispatch(removeGate(editingGate.id));
+                    setEditingGateId(null);
+                } else if (selectedSource && (event.target as HTMLElement).closest('.patch-ports, .sphere-ports, .patch-jack')) {
+                    event.preventDefault();
+                    dispatch(replaceRoutes(routes.filter(route => route.locked || (selectedSource.from
+                        ? route.param !== selectedSource.from
+                        : route.qubit !== selectedSource.qubit || route.component !== selectedSource.component))));
+                    setPatchSource(null); setPendingJack(null);
+                }
+            }
+            if (event.key === 'Escape' && (preview || selectedSource || pendingJack)) {
                 drag.cancel();
-                setPatchSource(null);
+                setPatchSource(null); setPendingJack(null);
                 event.preventDefault();
             }
         }}>
-        {preview && (preview.item.kind === 'patch'
-            ? <span className="patch-lead" aria-hidden="true" data-component={preview.item.source.component}
+        {preview && (preview.item.kind === 'patch' || preview.item.kind === 'jack'
+            ? <span className="patch-lead" aria-hidden="true" data-component={previewSource?.component}
                 style={{ left: preview.originX, top: preview.originY,
                     background: previewColor,
                     width: Math.hypot(preview.x - preview.originX, preview.y - preview.originY),
@@ -617,16 +800,16 @@ export default function Workbench() {
                     }}>预设</button>
                     <section className="preset-panel" id="workbench-presets" aria-label="预设库" hidden={!presetsOpen}>
                         <div className="factory-presets">
-                            {[...synthTypes, 'reference'].map(group => {
-                                const presets = factoryPresets.filter(preset => group === 'reference'
+                            {['performance', ...synthTypes, 'reference'].map(group => {
+                                const presets = group === 'performance' ? actiasPerformancePresets : factoryPresets.filter(preset => group === 'reference'
                                     ? preset.reference : !preset.reference && preset.synth === group);
                                 if (!presets.length) return null;
                                 return <section className="preset-group" key={group}>
-                                    <h2>{group === 'reference' ? 'Actias 参考' : synthLabels[group as SynthType]}</h2>
+                                    <h2>{group === 'performance' ? '演奏工程' : group === 'reference' ? '参考音色' : synthLabels[group as SynthType]}</h2>
                                     {presets.map(preset => <button key={preset.name} type="button" className="factory-preset"
-                                        aria-label={`载入${preset.name}`}
-                                        onClick={() => loadPreset(() => factoryProject(preset, synthesis.params.globalParams[0].values[0]))}>
-                                        {preset.name}<span>{preset.description}</span>
+                                        aria-label={`载入${group === 'performance' ? '演奏工程 ' : ''}${preset.name}`}
+                                        onClick={() => loadPreset(() => factoryProject(preset, synthesis.params.globalParams[0].values[0], synthesis.measureTime, midiMappings))}>
+                                        {preset.name}<span>{group === 'performance' ? synthLabels[preset.synth] : preset.description}</span>
                                     </button>)}
                                 </section>;
                             })}
@@ -647,7 +830,7 @@ export default function Workbench() {
             {performing && !onStage && <button ref={stageToggle} type="button" className="stage-toggle" onClick={async () => {
                 if (!audioReady && !await arm()) return;
                 drag.cancel();
-                setPatchSource(null);
+                setPatchSource(null); setPendingJack(null);
                 setQuickMidiOpen(false);
                 cancelMidiLearning();
                 setPresentation(view => view === 'perform' ? 'stage' : view);
@@ -668,15 +851,16 @@ export default function Workbench() {
         </header>
         <div className="wb-body">
             <nav className="wb-nav" aria-label="工作台">
-                {tabs.map(item => <button key={item.id} aria-pressed={tab === item.id} onClick={() => { midiLearning.cancel(); setPatchSource(null); setTab(item.id); }}>
+                {tabs.map(item => <button key={item.id} aria-pressed={tab === item.id} onClick={() => { midiLearning.cancel(); setPatchSource(null); setPendingJack(null); setTab(item.id); }}>
                     <FontAwesomeIcon icon={item.icon} /><span>{item.label}</span>
                 </button>)}
             </nav>
             <main className="wb-main">
                 <div className="wb-toolbar">
-                    <div className="engine-tabs" aria-label="声音引擎">{synthTypes.map(synth =>
-                        <button key={synth} aria-pressed={synthesis.synth === synth} onClick={() => {
-                            dispatch(setSynth(synth));
+                    <div className="engine-tabs" aria-label="声音引擎">{synthTypes.filter(synth => synth !== 'wavegrid').map(synth =>
+                        <button key={synth} aria-pressed={synthesis.synth === synth || (synth === 'wavetable' && synthesis.synth === 'wavegrid')} onClick={() => {
+                            setPatchSource(null); setPendingJack(null);
+                            if (!(synth === 'wavetable' && synthesis.synth === 'wavegrid')) dispatch(setSynth(synth));
                             if (synth === 'sampler' || synth === 'wavetable') setTab('sound');
                         }}>{synthLabels[synth]}</button>)}</div>
                     <div className="runtime-status">
@@ -707,7 +891,7 @@ export default function Workbench() {
                                         <button type="button" aria-pressed={showFullControls} title="显示全部声音参数和量子球输出端子"
                                             onClick={() => {
                                                 setShowFullControls(!showFullControls);
-                                                if (showFullControls && !selectedSource?.from) setPatchSource(null);
+                                                if (showFullControls && !selectedSource?.from) { setPatchSource(null); setPendingJack(null); }
                                             }}>完整控制</button>
                                         <button type="button" aria-pressed={onlyCurrentCables} title="只显示当前球的线缆"
                                             onClick={() => setOnlyCurrentCables(!onlyCurrentCables)}>只看当前球</button>
@@ -729,6 +913,12 @@ export default function Workbench() {
                                         onChange={event => dispatch(setOutputAngle(active.id, axis, Number(event.target.value) * Math.PI / 180))} />
                                     <output>{(stateAngles[axis] * 180 / Math.PI).toFixed(0)}°</output>
                                 </label>)}
+                                <label className="angle angle-2"><span title="U3 相位。Shift 横拖球体调相位，Alt 拖动细调方向">λ</span>
+                                    <input aria-label={`q${index} lambda`} type="range" min="0" max="180" step="1" disabled={measuring}
+                                        value={phaseDegrees} onChange={event =>
+                                            dispatch(setQubitAngle({ id: active.id, axis: 'lambda', value: Number(event.target.value) * Math.PI / 180 }))} />
+                                    <output>{phaseDegrees.toFixed(0)}°</output>
+                                </label>
                                 <aside className="state-readout" aria-label="Z 基测量概率">
                                     <h2>{measuring ? `${measurementPhase}目标联合概率` : '联合概率'}</h2>
                                     <div className="probability-list">
@@ -769,7 +959,7 @@ export default function Workbench() {
                                         </header>
                                         {patchPorts(qubit.id, qubitIndex, true)}
                                         <BlochView vector={qubitVector} rotation={displayRotations[qubitIndex]} disabled={measuring} label={`q${qubitIndex}`}
-                                            onRotate={(delta: Rotation) => dispatch(rotateQubit({ id: qubit.id, delta }))} />
+                                            onPhase={(delta: number) => changePhase(qubit.id, delta)} onRotate={(delta: Rotation) => dispatch(rotateQubit({ id: qubit.id, delta }))} />
                                         {gestures.length > 0 && <div className="sphere-gestures">
                                             {gestures.map(route => <span key={route.param}>
                                                 <b>{directionArrows[route.component]}</b> {route.param === 'bend' ? '音高' :
@@ -789,91 +979,7 @@ export default function Workbench() {
                             onSelect={focusCable} onGrab={(event, route, origin) =>
                                 drag.start(event, { kind: 'patch', source: { qubit: route.qubit, component: route.component, from: route.param } }, origin)} />}
                     </div>}
-                    {tab === 'circuit' && <section className="circuit-view">
-                        <header><h2>电路编排</h2><span>{program.gates.length} / 128</span></header>
-                        <div className="gate-palette" role="group" aria-label="量子门库">
-                            {quantumGateNames.map(item => <button type="button" key={item} aria-label={`门库 ${item}`}
-                                title={`拖动 ${item} 到线路`} disabled={program.gates.length >= 128 || program.qubits.length <= gateControlCount(item)}
-                                onPointerDown={event => drag.start(event, { kind: 'new', gate: item })}
-                                onClick={() => {
-                                    setEditingGateId(null);
-                                    setGate(item);
-                                    gateTools.current?.querySelector('select')?.focus();
-                                }}>{item}</button>)}
-                        </div>
-                        <p className="editor-hint">拖门到线路或格子的两侧。CCX 的控制点也可拖动，放到同门的端点上会交换线路。</p>
-                        <div className="circuit-scroll" ref={circuitScroll} tabIndex={0} aria-label="量子电路线路">
-                            <div className="circuit-wires" style={{ minWidth: 64 + (program.gates.length + 1) * 66 }}>
-                                {program.gates.map((operation, i) => {
-                                    if (!operation.control) return null;
-                                    const wires = operationWires(operation).map(id => program.qubits.findIndex(q => q.id === id));
-                                    const from = Math.min(...wires);
-                                    const to = Math.max(...wires);
-                                    return <span aria-hidden="true" key={operation.id} className="circuit-connection"
-                                        style={{ left: 64 + i * 66 + 33, top: from * 52 + 26, height: (to - from) * 52 }} />;
-                                })}
-                                {program.qubits.map((qubit, i) => {
-                                    const highlight = (column: number) => hovered?.kind === 'circuit' && hovered.target === qubit.id &&
-                                        hovered.cell === String(column) ? hovered.edge : undefined;
-                                    return <div className="circuit-wire" key={qubit.id} data-wire={qubit.id}><strong>q{i}</strong>
-                                        {program.gates.map((operation, gateIndex) => {
-                                            const controlPoint = operation.control === qubit.id ? 'control' :
-                                                operation.control2 === qubit.id ? 'control2' : undefined;
-                                            return <span key={operation.id} data-circuit-cell={gateIndex} data-drop-edge={highlight(gateIndex)}
-                                                className={`wire-cell${controlPoint ? ' control' : ''}`}>
-                                                {operation.target === qubit.id && <button type="button" className="wire-gate"
-                                                    aria-label={`从电路图编辑门 ${gateIndex + 1}`} aria-pressed={editingGate?.id === operation.id}
-                                                    onPointerDown={event => drag.start(event, { kind: 'gate', operation })}
-                                                    onClick={() => editGate(operation)}>{operation.gate === 'SWAP' ? '×' : operation.gate}</button>}
-                                                {controlPoint && (operation.gate === 'CCX' ? <button type="button" className="wire-control"
-                                                    aria-label={`第 ${gateIndex + 1} 门控制点 ${controlPoint === 'control' ? 1 : 2}`}
-                                                    title="拖到另一线路" onPointerDown={event => drag.start(event, { kind: 'gate', operation, controlPoint })}
-                                                    onClick={() => editGate(operation)}>●</button> : operation.gate === 'SWAP' ? '×' : '●')}
-                                            </span>;
-                                        })}
-                                        <span className="wire-cell wire-end" data-circuit-cell={program.gates.length}
-                                            data-drop-edge={highlight(program.gates.length)} title={`追加到 q${i}`} aria-hidden="true">+</span>
-                                    </div>;
-                                })}
-                            </div>
-                        </div>
-                        <div className="gate-tools" ref={gateTools}>
-                            {editingGate && <span className="gate-edit-status">编辑第 {editingGateIndex + 1} 门</span>}
-                            <label>量子门<select aria-label="量子门" value={gate} onChange={event => setGate(event.target.value as QuantumGate)}>{quantumGateNames.map(item => <option key={item}>{item}</option>)}</select></label>
-                            <label>目标<select aria-label="目标量子比特" value={active.id} onChange={event => setSelected(event.target.value)}>{program.qubits.map((qubit, i) => <option key={qubit.id} value={qubit.id}>q{i}</option>)}</select></label>
-                            {controlCount > 0 && <label>{gate === 'SWAP' ? '交换位' : controlCount === 2 ? '控制 1' : '控制'}
-                                <select aria-label={gate === 'SWAP' ? '交换量子比特' : '控制量子比特'} value={controlsByGate.control ?? ''} onChange={event => setControl(event.target.value)}>
-                                    {program.qubits.filter(q => q.id !== active.id).map(qubit => <option key={qubit.id} value={qubit.id}>{qubitLabel(qubit.id)}</option>)}
-                                </select></label>}
-                            {controlCount === 2 && <label>控制 2
-                                <select aria-label="第二控制量子比特" value={controlsByGate.control2 ?? ''} onChange={event => setControl2(event.target.value)}>
-                                    {program.qubits.filter(q => q.id !== active.id && q.id !== controlsByGate.control)
-                                        .map(qubit => <option key={qubit.id} value={qubit.id}>{qubitLabel(qubit.id)}</option>)}
-                                </select></label>}
-                            {rotating && <label>角度 °<input aria-label="量子门角度" type="number" value={angle} onChange={event => setAngle(event.target.value)} /></label>}
-                            <button aria-label={editingGate ? '应用修改' : '添加量子门'} disabled={!canSubmitGate} onClick={submitGate}>
-                                {editingGate ? '应用修改' : <><FontAwesomeIcon icon={faPlus} /> 添加</>}
-                            </button>
-                            {editingGate ? <button onClick={() => setEditingGateId(null)}>取消修改</button> : <button onClick={() => {
-                                if (program.gates.length && !window.confirm('载入 Bell 电路将替换当前电路，是否继续？')) return;
-                                dispatch(replaceProgram({ qubits: [{ id: 'q0', theta: 0, phi: 0, lambda: 0 }, { id: 'q1', theta: 0, phi: 0, lambda: 0 }], gates: [{ id: 'bell-h', gate: 'H', target: 'q0' }, { id: 'bell-cx', gate: 'CX', control: 'q0', target: 'q1' }] }));
-                                dispatch(replaceRoutes(routes.filter(route => route.qubit === 'q0' || route.qubit === 'q1')));
-                            }}>Bell</button>}
-                        </div>
-                        <ol className="gate-list">{program.gates.map((operation, i) => <li key={operation.id}>
-                            <span className="gate-number">{String(i + 1).padStart(2, '0')}</span>
-                            <button type="button" className="gate-list-edit" aria-label={`编辑门 ${i + 1}`} aria-pressed={editingGate?.id === operation.id}
-                                onClick={() => editGate(operation)}>{operation.gate}</button>
-                            <span>{operation.control ? `${operationWires(operation).slice(0, -1).map(qubitLabel).join(' + ')} ${operation.gate === 'SWAP' ? '↔' : '→'} ` : ''}
-                                {qubitLabel(operation.target)}{operation.angle !== undefined ? ` · ${(operation.angle * 180 / Math.PI).toFixed(1)}°` : ''}</span>
-                            <button aria-label={`上移门 ${i + 1}`} title="上移" disabled={i === 0} onClick={() => dispatch(moveGate({ id: operation.id, direction: -1 }))}><FontAwesomeIcon icon={faArrowUp} /></button>
-                            <button aria-label={`下移门 ${i + 1}`} title="下移" disabled={i === program.gates.length - 1} onClick={() => dispatch(moveGate({ id: operation.id, direction: 1 }))}><FontAwesomeIcon icon={faArrowDown} /></button>
-                            <button aria-label={`删除门 ${i + 1}`} title="删除门" onClick={() => {
-                                dispatch(removeGate(operation.id));
-                                if (editingGateId === operation.id) setEditingGateId(null);
-                            }}><FontAwesomeIcon icon={faTrash} /></button>
-                        </li>)}</ol>
-                    </section>}
+                    {tab === 'circuit' && circuitPanel()}
                     {tab === 'patch' && <section className="patch-view">
                         <header><h2>声音参数映射</h2><div className="performance-patch-actions">
                             {patchBatchControls(onlyActiveRoutes)}
@@ -887,48 +993,14 @@ export default function Workbench() {
                                     data-selected={qubit.id === active.id}>
                                     <h3>q{i}</h3>
                                     <BlochView vector={displayVectors[i]} rotation={displayRotations[i]} disabled={measuring} label={`q${i}`}
-                                        onRotate={(delta: Rotation) => dispatch(rotateQubit({ id: qubit.id, delta }))} />
+                                        onPhase={(delta: number) => changePhase(qubit.id, delta)} onRotate={(delta: Rotation) => dispatch(rotateQubit({ id: qubit.id, delta }))} />
                                     {patchPorts(qubit.id, i)}
                                 </article>)}
                             </aside>
                             {patchRows(false, onlyActiveRoutes, true)}
                         </div>
                     </section>}
-                    {tab === 'sound' && <section className="sound-view" aria-label={`${synthLabels[synthesis.synth]}声音设置`}>
-                        <section className="sound-section" aria-label="音源参数">
-                            <header><h2>音源参数</h2>
-                                {samplesEnabled && <label className="sample-select">采样<select aria-label="采样" value={synthesis.sample} onChange={event => dispatch(setSample(Number(event.target.value)))}>
-                                    {synthesis.samples.map((url, i) => <option key={url} value={i}>{sampleName(url)}</option>)}</select></label>}
-                            </header>
-                            {sampler && <label className="sample-mode">触发方式<select aria-label="采样触发方式"
-                                value={values.samplerLoop} disabled={routes.some(route => route.param === 'samplerLoop')}
-                                onChange={event => dispatch(setParam({ id: 'samplerLoop', valuesI: 0, value: Number(event.target.value) }))}>
-                                <option value={0}>单次</option><option value={1}>循环</option>
-                            </select></label>}
-                            {samplesEnabled && <SampleWaveform source={synthesis.samples[synthesis.sample]} failed={synthesis.sampleError}
-                                begin={values.begin} end={values.end} looping={!sampler || values.samplerLoop === 1}
-                                mapped={{
-                                    begin: routes.some(route => route.param === 'begin'),
-                                    end: routes.some(route => route.param === 'end'),
-                                }}
-                                onChange={(id, value) => dispatch(setParam({ id, valuesI: 0, value }))}
-                                onRetry={() => dispatch(setSample(synthesis.sample))} />}
-                            {synthesis.synth === 'wavetable' && <WavetablePanel table={values.waveTable === 1 ? 1 : 0}
-                                position={values.wavePosition} mappedTable={routes.some(route => route.param === 'waveTable')}
-                                mappedPosition={routes.some(route => route.param === 'wavePosition')}
-                                onChange={(id, value) => dispatch(setParam({ id, valuesI: 0, value }))} />}
-                            {patchRows(false, false, false, synthesisParams[synthesis.synth])}
-                        </section>
-                        <div className="sound-envelopes">{envelope('envParams', '振幅包络')}{synthesis.synth === 'fm' && envelope('modEnvParams', '调制包络')}</div>
-                        <section className="sound-section" aria-label="音高与增益">
-                            <header><h2>音高与增益</h2></header>
-                            {patchRows(false, false, false, genericParams)}
-                        </section>
-                        <section className="sound-section" aria-label="效果">
-                            <header><h2>效果</h2></header>
-                            {patchRows(false, false, false, effectParams)}
-                        </section>
-                    </section>}
+                    {tab === 'sound' && soundPanel()}
                     {tab === 'midi' && <MidiMappingPanel learning={midiLearning} />}
                 </div>
                 <section className="performance" aria-label="演奏控制">
@@ -1001,7 +1073,7 @@ export default function Workbench() {
                         </div>
                     </div>
                 </section>
-                <footer className="wb-footer"><span role="status">{status || (snapshot === saved ? '已保存' : '未保存')}</span><span>{input.heldNotes.length} NOTES · {synthesis.synth.toUpperCase()}</span></footer>
+                <footer className="wb-footer"><span role="status">{status || (snapshot === saved ? '已保存' : '未保存')}</span><a href="/credits.html" target="_blank" rel="noreferrer">来源与声音 · ICCMR / Actias</a><span>{input.heldNotes.length} NOTES · {synthesis.synth.toUpperCase()}</span></footer>
             </main>
         </div>
     </div>;

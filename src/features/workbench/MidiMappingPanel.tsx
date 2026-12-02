@@ -2,8 +2,8 @@ import React from 'react';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faCrosshairs, faXmark } from '@fortawesome/free-solid-svg-icons';
 import { useAppDispatch, useAppSelector } from '../../app/hooks';
-import { mappingDestination, midiSource, MidiTarget } from '../../midi/midiMappings';
-import { removeMidiMapping } from '../../midi/midiSlice';
+import { addMissingMappings, envelopeTargets, referenceMidiMappings, mappingDestination, midiSource, MidiTarget } from '../../midi/midiMappings';
+import { removeMidiMapping, replaceMidiMappings } from '../../midi/midiSlice';
 import { useMidiLearning } from '../../midi/useMidiLearning';
 
 export default function MidiMappingPanel({ learning, qubitId }: { learning: ReturnType<typeof useMidiLearning>; qubitId?: string }) {
@@ -17,12 +17,24 @@ export default function MidiMappingPanel({ learning, qubitId }: { learning: Retu
         ...qubits.flatMap((qubit, i) => [
             { target: { target: 'theta' as const, qubit: qubit.id }, label: `q${i} θ` },
             { target: { target: 'phi' as const, qubit: qubit.id }, label: `q${i} φ` },
+            { target: { target: 'lambda' as const, qubit: qubit.id }, label: `q${i} λ` },
         ]),
         { target: { target: 'volume' }, label: '总音量' },
+        ...envelopeTargets.map((target, i) => ({
+            target: { target }, label: (i < 4 ? '振幅' : '调制') + ['起音', '衰减', '维持', '释放'][i % 4],
+        })),
         { target: { target: 'measure' }, label: '测量 Z' },
+        { target: { target: 'drone' }, label: '持续音开关' },
     ];
+    const referenceQubit = qubitId ?? qubits[0]?.id;
+    const mappings = midi.mappings || [];
+    const supplemented = referenceQubit ? addMissingMappings(mappings, referenceMidiMappings(referenceQubit)) : mappings;
     return <section className="midi-view">
         <header><h2>MIDI 映射</h2><span title={device?.id}>{device?.name || '未连接'}</span></header>
+        <button type="button" disabled={supplemented.length === mappings.length} onClick={() => {
+            learning.cancel();
+            dispatch(replaceMidiMappings(supplemented));
+        }}>补入参考 CC（通道 1）</button>
         <div className="midi-monitor" aria-live="polite">
             <output aria-label="最近 MIDI 控制">{learning.message
                 ? `CH ${learning.message.channel} · CC ${learning.message.controller} · ${learning.message.value}` : '—'}</output>

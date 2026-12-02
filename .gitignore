@@ -13,7 +13,8 @@
 /build
 
 # Samples
-public/samples/
+public/samples/*
+!public/samples/actias/
 # misc
 .DS_Store
 .env

@@ -2,14 +2,14 @@ import React, { useLayoutEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { blochCameraPosition, directionThreshold, identityRotation } from '../../quantum/rotation';
 
-export default function BlochView({ vector, rotation = identityRotation, label, disabled = false, onRotate }) {
+export default function BlochView({ vector, rotation = identityRotation, label, disabled = false, onRotate, onPhase }) {
     const host = useRef(null);
     const stage = useRef(null);
     const north = useRef(null);
     const south = useRef(null);
     const sceneRef = useRef(null);
-    const latest = useRef({ disabled, onRotate });
-    latest.current = { disabled, onRotate };
+    const latest = useRef({ disabled, onRotate, onPhase });
+    latest.current = { disabled, onRotate, onPhase };
     const [failed, setFailed] = useState(false);
 
     useLayoutEffect(() => {
@@ -116,8 +116,13 @@ export default function BlochView({ vector, rotation = identityRotation, label, 
         let drawing = false;
         let disposed = false;
         let hasPendingRotation = false;
+        let phaseDelta = 0;
         const render = () => renderer.render(scene, camera);
         const commitRotation = () => {
+            if (phaseDelta) {
+                if (!latest.current.disabled) latest.current.onPhase?.(phaseDelta);
+                phaseDelta = 0;
+            }
             if (!hasPendingRotation) return;
             const { x, y, z, w } = pendingRotation;
             pendingRotation.identity();
@@ -163,10 +168,14 @@ export default function BlochView({ vector, rotation = identityRotation, label, 
             drag.y = event.clientY;
             drag.time = event.timeStamp;
             if (!x && !y) return;
+            if (event.shiftKey && latest.current.onPhase) {
+                phaseDelta += x * 2 * Math.PI / drag.size;
+                return;
+            }
             const travel = Math.hypot(x, y) / drag.size;
             // Vary the gain without filtering direction, so each reversal takes effect on its first sample.
             const speed = THREE.MathUtils.smoothstep(travel * 1000 / elapsed, 0.20, 1.1);
-            const gain = event.shiftKey ? 0.22 : THREE.MathUtils.lerp(0.65, 1.25, speed);
+            const gain = (event.altKey || event.shiftKey) ? 0.22 : THREE.MathUtils.lerp(0.65, 1.25, speed);
             axis.set(y, x, 0).normalize().applyQuaternion(camera.quaternion);
             delta.setFromAxisAngle(axis, travel * 2.6 * gain);
             pendingRotation.premultiply(delta).normalize();
@@ -177,7 +186,7 @@ export default function BlochView({ vector, rotation = identityRotation, label, 
             const samples = event.getCoalescedEvents?.();
             if (samples?.length) samples.forEach(move);
             else move(event);
-            if (hasPendingRotation) schedule();
+            if (hasPendingRotation || phaseDelta) schedule();
         };
         const finish = () => {
             if (!drag) return;
@@ -195,6 +204,7 @@ export default function BlochView({ vector, rotation = identityRotation, label, 
             commitRotation();
         };
         const cancel = () => {
+            phaseDelta = 0;
             finish();
             pendingRotation.identity();
             hasPendingRotation = false;

@@ -2,19 +2,21 @@ jest.mock('tone', () => {
     class Signal {
         constructor(value = 0) { this.value = value }
         rampTo = jest.fn()
+        linearRampTo = jest.fn()
         cancelScheduledValues = jest.fn()
         setValueAtTime = jest.fn()
         getValueAtTime = () => this.value
         dispose = jest.fn()
     }
     class Node {
+        context = { now: () => 1, sampleRate: 48000 }
         connect = jest.fn(() => this)
         disconnect = jest.fn(() => this)
         chain = jest.fn()
         dispose = jest.fn()
     }
     class Gain extends Node {
-        gain = new Signal(1)
+        constructor(value = 1) { super(); this.gain = new Signal(value) }
     }
     class Panner extends Node {
         pan = new Signal(0)
@@ -49,7 +51,26 @@ jest.mock('tone', () => {
     }
     return {
         Signal, Gain, Panner, AmplitudeEnvelope, Filter, ToneAudioBuffer, Clock,
-        ToneBufferSource: class extends Node {},
+        ToneBufferSource: class extends Node {
+            constructor(options) { super(); Object.assign(this, options) }
+            playbackRate = new Signal(1)
+            start = jest.fn()
+            stop = jest.fn()
+        },
+        Delay: Node,
+        Oscillator: class extends Node {
+            start = jest.fn()
+            frequency = new Signal()
+            detune = new Signal()
+        },
+        FMSynth: class extends Node {
+            frequency = new Node()
+            detune = new Node()
+            envelope = new AmplitudeEnvelope()
+            oscillator = Object.assign(new Node(), { frequency: new Signal() })
+            modulation = Object.assign(new Node(), { frequency: new Signal() })
+            triggerAttack = jest.fn()
+        },
         Distortion: class extends Node {},
         BitCrusher: class extends Node {},
         context: { sampleRate: 48000 },
@@ -68,8 +89,56 @@ const { Filter } = require('tone')
 const { doAtTime } = require('./utils/tone')
 const BaseSynth = require('./BaseSynth').default
 const Granular = require('./Granular').default
+const FM = require('./FMSynth').default
 
 beforeEach(() => jest.clearAllMocks())
+
+test('sampler SIZE follows BEGIN, respects END, and uses the same crop for a one-shot', () => {
+    const Sampler = require('./Sampler').default
+    const sample = new Sampler({ duration: 10 })
+    sample.on({ n: 60, begin: 0.4, end: 0.95, loopsize: 0.2, samplerRate: 2 }, 1)
+    const [time, offset, duration] = sample.synth.start.mock.calls[0]
+    expect([time, offset]).toEqual([1, 4])
+    expect(duration).toBeCloseTo(1)
+    sample.mutate({ _begin: 0.9, _loopsize: 0.2 }, 2, 0)
+    expect(sample.synth.loopEnd).toBeCloseTo(9.5)
+    sample.mutate({ _loopsize: 0.001 }, 2, 0)
+    expect(sample.synth.loopEnd).toBeCloseTo(9.01)
+    sample.mutate({ _loopsize: 1 }, 2, 0)
+    expect(sample.synth.loopEnd).toBeCloseTo(9.5)
+})
+
+test('old FM patches retain two operators, live operator three and feedback use separate branches', () => {
+    const fm = new FM()
+    fm.on({ n: 60, op3gain: 0, op3ratio: 2, op1fb: 0 }, 1)
+    expect(fm.thirdOperator).toBeUndefined()
+    fm.mutate({ _op3gain: 0.5, _op3ratio: 4, _op1fb: 0.2, _op2fb: 0.4, _op3fb: 0.3 }, 2, 0.25)
+    expect(fm.thirdOperator.start).toHaveBeenCalledWith(2)
+    expect(fm.thirdRatio.gain.linearRampTo).toHaveBeenCalledWith(4, 0.25, 2)
+    expect(fm.synth.oscillator.chain).toHaveBeenCalledTimes(1)
+    expect(fm.synth.modulation.chain).toHaveBeenCalledTimes(1)
+    expect(fm.thirdOperator.chain).toHaveBeenCalledTimes(1)
+    const scale = fm.synth.frequency.connect.mock.calls[1][0]
+    expect(scale.gain.linearRampTo).toHaveBeenCalledWith(0.5, 0.25, 2)
+    expect(scale.connect.mock.calls[0][0].connect).toHaveBeenCalledWith(fm.synth.modulation.frequency)
+    fm.mutate({ _op3gain: 0 }, 3, 0.1)
+    expect(scale.gain.linearRampTo).toHaveBeenLastCalledWith(0, 0.1, 3)
+})
+
+test('grain density controls the clock independently of scan speed and zero restores automatic spacing', () => {
+    const synth = new Granular({ length: 480000 }, { cutoff: 16000, resonance: 0.61 })
+    expect(synth.fx[0].frequency.value).toBe(24000)
+    synth.on({ n: 0, grainrate: 32, grainpan: 0.7 }, 1)
+    expect(synth.synth.detune).toBe(-6000)
+    expect(synth.synth.clock.frequency.setValueAtTime).toHaveBeenLastCalledWith(32, 1)
+    synth.synth.clock.callback(1)
+    synth.mutate({ _grainrate: 0, _grainpan: 0 }, 2, 0.1)
+    expect(synth.synth.spread).toBe(0)
+    expect(synth.synth.clock.frequency.setValueAtTime).toHaveBeenLastCalledWith(5, 1)
+    synth.mutate({ _cutoff: 1200, _resonance: 4 }, 2, 0.1)
+    expect(synth.fx[0].frequency.rampTo).toHaveBeenLastCalledWith(1200, 0.1, 2)
+    expect(synth.fx[0].Q.rampTo).toHaveBeenLastCalledWith(4, 0.1, 2)
+})
 
 test('live high and low cuts ramp the correct filters', () => {
     const synth = new BaseSynth({ hicut: 20000, locut: 0 })
