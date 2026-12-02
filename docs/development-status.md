@@ -7,7 +7,7 @@
 以现有中文 Q1Synth 为底座，逐步实现 1 至 6 个量子位、电路编排、
 声音参数映射、音源与 MIDI 演奏，以及完整工程保存。
 默认界面现已切换为多量子工作台，联合态、各比特约化态布洛赫球、参数映射、
-测量、八声部和屏幕键盘使用同一条数据链路。原界面保留为“经典视图”。
+测量、八声部和屏幕键盘使用同一条数据链路。网站入口统一进入该工作台。
 完整目标仍按模块迭代，不能把本次工作台交付等同于 Actias 全功能或音色复刻。
 
 ## 当前工作台
@@ -66,7 +66,7 @@
 再到实际 Web Audio 输出、CC64 延音和 CC120 停音；这不等于硬件验收。
 完整验收脚本为 `scripts/verify-workbench.cjs`；
 交互专项脚本为 `scripts/verify-interactions.cjs`。
-独立测量发声与经典视图检查为 `scripts/verify-measurement-audio.cjs`。
+独立测量发声检查为 `scripts/verify-measurement-audio.cjs`。
 测量滑音、动画暂停和持续音检查为 `scripts/verify-measurement-continuity.cjs`。
 MIDI 学习、映射保存与实际声音检查为 `scripts/verify-midi-learning.cjs`。
 执行证据分别保留在忽略提交的 `.deployment/workbench` 与

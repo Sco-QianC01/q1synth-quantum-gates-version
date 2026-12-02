@@ -1,7 +1,7 @@
 import { createSelector, createSlice, nanoid, PayloadAction } from '@reduxjs/toolkit';
 import type { AppThunk } from '../app/store';
-import { operationWires, validateQuantumProgram } from './model';
-import type { BlochVector, Rotation, QuantumOperation, QuantumProgram, QuantumQubit, QuantumResult } from './model';
+import { ccxParts, operationWires, validateQuantumProgram } from './model';
+import type { BlochVector, CcxControl, Rotation, QuantumOperation, QuantumProgram, QuantumQubit, QuantumResult } from './model';
 import { runCircuit, runInteractiveCircuit, sampleCircuit } from './engine';
 import { getOutputAngles, identityRotation, interpolateBloch, interpolateRotation, multiplyRotations, normalizeRotation, relativeRotation } from './rotation';
 
@@ -182,27 +182,36 @@ const quantumSlice = createSlice({
         },
         dropGate: {
             reducer: (state, { payload }: PayloadAction<{
-                id: string; target: string; before?: string; newGate?: QuantumOperation;
+                id: string; target: string; before?: string; controlPoint?: CcxControl; newGate?: QuantumOperation;
             }>) => {
-                const { id, target, before, newGate } = payload;
+                const { id, target, before, controlPoint, newGate } = payload;
                 const gates = [...state.program.gates];
                 const from = gates.findIndex(gate => gate.id === id);
                 let to = before === undefined ? gates.length : gates.findIndex(gate => gate.id === before);
                 if (to < 0 || (newGate ? from >= 0 : from < 0)) return;
                 const original = newGate || gates[from];
+                if (controlPoint && (newGate || original.gate !== 'CCX' ||
+                    (controlPoint !== 'control' && controlPoint !== 'control2'))) return;
+                const part = controlPoint ?? 'target';
+                const next = { ...original, [part]: target };
+                if (original.gate === 'CCX') {
+                    const other = ccxParts.find(key => key !== part && original[key] === target);
+                    if (other) Object.assign(next, { [other]: original[part] });
+                }
                 if (!newGate) {
-                    if (from < to) to--;
-                    if (from === to && original.target === target) return;
+                    if (controlPoint) to = from;
+                    else if (from < to) to--;
+                    if (from === to && original[part] === target) return;
                     gates.splice(from, 1);
                 }
-                gates.splice(to, 0, { ...original, target });
+                gates.splice(to, 0, next);
                 if (!validateQuantumProgram({ ...state.program, gates })) return;
                 state.program.gates = gates;
                 clearProjection(state);
             },
-            prepare: (placement: ({ id: string; target: string } | Omit<QuantumOperation, 'id'>) & { before?: string }) => {
+            prepare: (placement: ({ id: string; target: string; controlPoint?: CcxControl } | Omit<QuantumOperation, 'id'>) & { before?: string }) => {
                 const { before, ...gate } = placement;
-                if ('id' in gate) return { payload: { id: gate.id, target: gate.target, before } };
+                if ('id' in gate) return { payload: { ...gate, before } };
                 const newGate = { ...gate, id: nanoid() };
                 return { payload: { id: newGate.id, target: newGate.target, before, newGate } };
             },

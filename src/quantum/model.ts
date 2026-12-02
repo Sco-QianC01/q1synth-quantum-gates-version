@@ -24,6 +24,9 @@ export interface QuantumOperation {
 export const operationWires = ({ control, control2, target }: QuantumOperation) =>
     [control, control2, target].filter((wire): wire is string => wire !== undefined);
 
+export const ccxParts = ['control', 'control2', 'target'] as const;
+export type CcxControl = Exclude<typeof ccxParts[number], 'target'>;
+
 export interface QuantumProgram {
     qubits: QuantumQubit[];
     gates: QuantumOperation[];

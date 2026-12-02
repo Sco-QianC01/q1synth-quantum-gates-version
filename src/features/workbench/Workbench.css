@@ -37,7 +37,6 @@
 .preset-actions button:first-child { background: #4e514c; }
 .save-dot { width: 5px; height: 5px; background: var(--coral); border-radius: 50%; margin: 0 4px; flex-shrink: 0; }
 .save-dot.saved { background: var(--teal); }
-.legacy-link { color: var(--muted) !important; }
 .wb-body { display: flex; flex: 1; min-height: 0; }
 .wb-nav { width: 84px; flex-shrink: 0; padding-top: 18px; border-right: 1px solid #515151; background: #272727; }
 .wb-nav button { display: flex; flex-direction: column; justify-content: center; gap: 10px; width: 100%; min-height: 84px; border-radius: 0; font-size: 12px; }
@@ -208,7 +207,7 @@
 .circuit-view { min-width: 0; }.gate-tools { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
 .gate-palette { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 7px; }
 .workbench .gate-palette button { min-width: 44px; padding-inline: 7px; border-color: #707674; background: #383e3c; }
-.workbench .gate-palette button:not(:disabled), .workbench .wire-gate, .workbench .patch-port { cursor: grab; touch-action: none; user-select: none; }
+.workbench .gate-palette button:not(:disabled), .workbench .wire-gate, .workbench .wire-control, .workbench .patch-port { cursor: grab; touch-action: none; user-select: none; }
 .gate-ghost { position: fixed; z-index: 20; padding: 5px 9px; color: var(--teal); background: #293b35; border: 1px solid var(--teal); border-radius: 3px; pointer-events: none; }
 .gate-tools label { display: flex; flex-direction: column; gap: 6px; color: var(--muted); font-size: 11px; }
 .gate-tools select { min-width: 80px; }.gate-tools input { width: 90px; }
@@ -226,8 +225,10 @@
 .wire-cell[data-drop-edge]::before { content: ""; position: absolute; top: 5px; bottom: 5px; width: 2px; background: var(--teal); border-radius: 2px; z-index: 1; }
 .wire-cell[data-drop-edge="left"]::before { left: 0; }
 .wire-cell[data-drop-edge="right"]::before { right: 0; }
+.wire-cell[data-drop-edge="center"]::before { inset: 4px 6px; width: auto; border: 1px solid var(--teal); background: transparent; }
 .workbench .wire-gate { position: relative; width: 40px; min-height: 34px; padding: 3px; border-color: #6b9e90; background: #2d3b38; color: var(--teal); font-size: 12px; }
 .workbench .wire-gate[aria-pressed="true"] { color: #202721; background: var(--teal); border-color: var(--teal); }
+.workbench .wire-control { position: relative; padding: 0; color: var(--teal); border-radius: 50%; }
 .gate-list { list-style: none; margin: 20px 0 0; padding: 0; max-height: 245px; overflow: auto; }
 .gate-list li { display: flex; align-items: center; gap: 16px; border-bottom: 1px solid var(--line); padding: 5px 0; }
 .gate-list li > span:nth-of-type(2) { margin-right: auto; color: var(--muted); overflow-wrap: anywhere; }.gate-number { color: #858d92; font-size: 10px; }
@@ -345,7 +346,6 @@
     .wb-header { padding: 12px 16px; flex-wrap: wrap; }
     .project-tools { order: 3; width: 100%; margin: 0; }
     .project-tools input:not([type="file"]) { flex: 1; min-width: 0; width: 80px; }
-    .legacy-link { margin-left: auto; }
     .engine-tabs button { min-width: 60px; }.runtime-status span { display: none; }
     .wb-content--qubits { display: block; }
     .qubits-view { grid-template-columns: 1fr; min-height: 0; }
@@ -429,7 +429,6 @@
 .workbench--perform .performance-mode-toggle { margin-left: auto; background: #e9e5db; color: #272727; }
 .workbench--perform .performance-mode-toggle:hover:not(:disabled):not([aria-pressed="true"]) { background: #fff8ec; }
 .workbench--perform .project-tools,
-.workbench--perform .legacy-link,
 .workbench--perform .wb-nav,
 .workbench--perform .preparation,
 .workbench--perform .qubit-strip button:last-child { display: none; }

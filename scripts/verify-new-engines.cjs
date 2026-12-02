@@ -560,6 +560,16 @@ async function main() {
         await onlyCurrent.click();
         assert.deepEqual(await visibleSources(), ['q0', 'q1', 'q2']);
 
+        await fullControls.click();
+        const bendLock = livePatch.getByRole('button', { name: '锁定滑音（半音）接线', exact: true });
+        await bendLock.click();
+        assert.equal(await source.isDisabled(), true);
+        assert.equal(await cable.locator('..').getAttribute('data-locked'), 'true');
+        await dragPatch(outputPort('从 q0 横拖 连接'), target);
+        assert.equal(await source.inputValue(), 'q1:gesture');
+        live.locked = await heldSound();
+        assert.ok(Math.abs(live.locked.pitch - live.repatched.pitch) < 0.002, 'A lock changed the existing modulation');
+
         const adjustRange = async (name, position) => {
             const slider = livePatch.getByLabel(name, { exact: true });
             const before = await slider.inputValue();
@@ -590,6 +600,10 @@ async function main() {
         await livePatch.getByRole('button', { name: '反转滑音（半音）范围' }).click();
         assert.equal(Number(await livePatch.getByLabel('滑音（半音）范围 A').inputValue()), b);
         assert.equal(Number(await livePatch.getByLabel('滑音（半音）范围 B').inputValue()), a);
+        assert.equal(await bendLock.getAttribute('aria-pressed'), 'true');
+        await bendLock.click();
+        assert.equal(await source.isEnabled(), true);
+        await fullControls.click();
 
         await button('快速选择量子比特 q2').click();
         const q2Port = outputPort('从 q2 拖动 连接');
@@ -679,6 +693,9 @@ async function main() {
         const returned = await heldSound();
         assert.ok(Math.abs(returned.pitch - onStage.pitch) < 0.002);
         checks.stage = { beforeStage, onStage, returned, stageWidths };
+        await fullControls.click();
+        await bendLock.click();
+        live.savedLock = await heldSound();
         await page.evaluate(() => { window.__grains = null; });
         await button('退出演奏').click();
         assert.equal(await page.locator('.piano-key.held').count(), 1);
@@ -691,6 +708,8 @@ async function main() {
         await button('演奏模式').click();
         await cable.waitFor({ state: 'visible' });
         assert.equal(await cable.getAttribute('data-cable-qubit'), 'q2');
+        assert.equal(await bendLock.getAttribute('aria-pressed'), 'true');
+        assert.equal(await source.isDisabled(), true);
         await button('退出演奏').click();
 
         await openPreset('弦雾漂移');

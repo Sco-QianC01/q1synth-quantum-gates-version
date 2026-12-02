@@ -3,11 +3,10 @@ import * as Tone from 'tone';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faAtom, faCodeBranch, faSliders, faWaveSquare, faSave, faFolderOpen, faDownload, faPlus, faTrash, faArrowUp, faArrowDown, faStop, faInfinity, faRotateLeft, faDice, faMinus, faPlug, faLock, faLockOpen } from '@fortawesome/free-solid-svg-icons';
 import { useAppDispatch, useAppSelector } from '../../app/hooks';
-import { setMode } from '../../data/dataSlice';
 import { setActiveInput, enableMidi, replaceMidiMappings } from '../../midi/midiSlice';
 import { useMidiLearning } from '../../midi/useMidiLearning';
 import { addQubit, removeQubit, setQubitAngle, rotateQubit, setQubitRotation, setOutputAngle, addGate, dropGate, updateGate, removeGate, moveGate, getQuantumOutput, getQuantumDisplayVectors, getQuantumDisplayRotations, getQuantumControlOutput, beginQuantumMeasurement, clearMeasurement, replaceProgram } from '../../quantum/quantumSlice';
-import { gateControlCount, operationWires, quantumGateNames, QuantumGate, QuantumOperation, Rotation } from '../../quantum/model';
+import { CcxControl, gateControlCount, operationWires, quantumGateNames, QuantumGate, QuantumOperation, Rotation } from '../../quantum/model';
 import { directionThreshold, getOutputAngles, identityRotation } from '../../quantum/rotation';
 import { useMeasurement } from '../../quantum/useMeasurement';
 import { components, Component, Route, setRoute, disconnectRoute, moveRoute, toggleRouteLock, replaceRoutes, formatQuantumParams, sourceValue } from '../../patching/patchingSlice';
@@ -45,8 +44,9 @@ const directionArrows: Partial<Record<Component, string>> = { gestureX: '↔', g
 const labelComponent = (component: Component) => componentLabels[component];
 type PatchSource = Pick<Route, 'qubit' | 'component'>;
 type PatchLead = PatchSource & { from?: string };
-type DragItem = { kind: 'new'; gate: QuantumGate } | { kind: 'gate'; operation: QuantumOperation } | { kind: 'patch'; source: PatchLead };
-type DropTarget = { kind: 'circuit'; target: string; before?: string; cell: string; edge: 'left' | 'right' }
+type DragItem = { kind: 'new'; gate: QuantumGate } | { kind: 'gate'; operation: QuantumOperation; controlPoint?: CcxControl }
+    | { kind: 'patch'; source: PatchLead };
+type DropTarget = { kind: 'circuit'; target: string; before?: string; cell: string; edge: 'left' | 'right' | 'center' }
     | { kind: 'patch'; param: string } | { kind: 'patch-output'; output: PatchSource } | { kind: 'patch-disconnect' };
 const isRotationGate = (gate: QuantumGate) => gate === 'Rx' || gate === 'Ry' || gate === 'Rz';
 const probabilityEpsilon = 1e-12;
@@ -224,9 +224,15 @@ export default function Workbench() {
             return param && !routes.some(route => route.param === param && route.locked) ? { kind: 'patch', param } : null;
         }
         const cell = element?.closest<HTMLElement>('[data-circuit-cell]');
-        const row = cell?.parentElement?.dataset.wire;
-        if (!cell || row === undefined || (item.kind === 'gate' &&
-            (item.operation.control === row || item.operation.control2 === row))) return null;
+        const row = element?.closest<HTMLElement>('[data-wire]')?.dataset.wire;
+        if (row === undefined) return null;
+        if (item.kind === 'gate' && item.operation.gate === 'CCX' && (item.controlPoint || !cell)) {
+            const column = program.gates.findIndex(gate => gate.id === item.operation.id);
+            return column < 0 ? null : {
+                kind: 'circuit', target: row, cell: String(column), before: item.operation.id, edge: 'center',
+            };
+        }
+        if (!cell || (item.kind === 'gate' && item.operation.gate !== 'CCX' && item.operation.control === row)) return null;
         const column = Number(cell.dataset.circuitCell);
         const box = cell.getBoundingClientRect();
         const after = column < program.gates.length && x > box.left + box.width / 2;
@@ -246,8 +252,15 @@ export default function Workbench() {
         if (drop.kind !== 'circuit') return;
         const { target, before } = drop;
         if (item.kind === 'gate') {
-            dispatch(dropGate({ id: item.operation.id, target, before }));
-            if (item.operation.id === editingGateId) setSelected(target);
+            dispatch(dropGate({ id: item.operation.id, target, before, controlPoint: item.controlPoint }));
+            if (item.operation.id === editingGateId) {
+                const operation = dispatch((_, getState) => getState().quantum.program.gates.find(gate => gate.id === editingGateId));
+                if (operation) {
+                    setSelected(operation.target);
+                    setControl(operation.control || '');
+                    setControl2(operation.control2 || '');
+                }
+            }
             return;
         }
         const angleValue = gate === item.gate && angle.trim() !== '' && Number.isFinite(Number(angle)) ? Number(angle) : 90;
@@ -631,7 +644,6 @@ export default function Workbench() {
                 </div>
                 <input ref={file} type="file" accept=".json,.q1synth" onChange={importProject} hidden />
             </div>
-            <button className="legacy-link" onClick={() => dispatch(setMode('advanced'))}>单量子版</button>
             {performing && !onStage && <button ref={stageToggle} type="button" className="stage-toggle" onClick={async () => {
                 if (!audioReady && !await arm()) return;
                 drag.cancel();
@@ -789,7 +801,7 @@ export default function Workbench() {
                                     gateTools.current?.querySelector('select')?.focus();
                                 }}>{item}</button>)}
                         </div>
-                        <p className="editor-hint">拖门到线路。放在一格的左侧或右侧，决定插入位置。</p>
+                        <p className="editor-hint">拖门到线路或格子的两侧。CCX 的控制点也可拖动，放到同门的端点上会交换线路。</p>
                         <div className="circuit-scroll" ref={circuitScroll} tabIndex={0} aria-label="量子电路线路">
                             <div className="circuit-wires" style={{ minWidth: 64 + (program.gates.length + 1) * 66 }}>
                                 {program.gates.map((operation, i) => {
@@ -804,15 +816,21 @@ export default function Workbench() {
                                     const highlight = (column: number) => hovered?.kind === 'circuit' && hovered.target === qubit.id &&
                                         hovered.cell === String(column) ? hovered.edge : undefined;
                                     return <div className="circuit-wire" key={qubit.id} data-wire={qubit.id}><strong>q{i}</strong>
-                                        {program.gates.map((operation, gateIndex) => <span key={operation.id} data-circuit-cell={gateIndex}
-                                            data-drop-edge={highlight(gateIndex)} className={`wire-cell ${operation.control === qubit.id || operation.control2 === qubit.id ? 'control' : ''}`}>
-                                            {operation.target === qubit.id ? <button type="button" className="wire-gate"
-                                                aria-label={`从电路图编辑门 ${gateIndex + 1}`} aria-pressed={editingGate?.id === operation.id}
-                                                onPointerDown={event => drag.start(event, { kind: 'gate', operation })}
-                                                onClick={() => editGate(operation)}>{operation.gate === 'SWAP' ? '×' : operation.gate}</button>
-                                                : operation.control === qubit.id || operation.control2 === qubit.id
-                                                    ? operation.gate === 'SWAP' ? '×' : '●' : ''}
-                                        </span>)}
+                                        {program.gates.map((operation, gateIndex) => {
+                                            const controlPoint = operation.control === qubit.id ? 'control' :
+                                                operation.control2 === qubit.id ? 'control2' : undefined;
+                                            return <span key={operation.id} data-circuit-cell={gateIndex} data-drop-edge={highlight(gateIndex)}
+                                                className={`wire-cell${controlPoint ? ' control' : ''}`}>
+                                                {operation.target === qubit.id && <button type="button" className="wire-gate"
+                                                    aria-label={`从电路图编辑门 ${gateIndex + 1}`} aria-pressed={editingGate?.id === operation.id}
+                                                    onPointerDown={event => drag.start(event, { kind: 'gate', operation })}
+                                                    onClick={() => editGate(operation)}>{operation.gate === 'SWAP' ? '×' : operation.gate}</button>}
+                                                {controlPoint && (operation.gate === 'CCX' ? <button type="button" className="wire-control"
+                                                    aria-label={`第 ${gateIndex + 1} 门控制点 ${controlPoint === 'control' ? 1 : 2}`}
+                                                    title="拖到另一线路" onPointerDown={event => drag.start(event, { kind: 'gate', operation, controlPoint })}
+                                                    onClick={() => editGate(operation)}>●</button> : operation.gate === 'SWAP' ? '×' : '●')}
+                                            </span>;
+                                        })}
                                         <span className="wire-cell wire-end" data-circuit-cell={program.gates.length}
                                             data-drop-edge={highlight(program.gates.length)} title={`追加到 q${i}`} aria-hidden="true">+</span>
                                     </div>;

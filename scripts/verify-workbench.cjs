@@ -56,7 +56,8 @@ async function main() {
     const checks = {};
     try {
         await page.goto(process.env.Q1SYNTH_URL || 'http://127.0.0.1:3190/');
-        await page.getByRole('button', { name: '单量子版', exact: true }).waitFor();
+        await page.getByRole('button', { name: '演奏模式', exact: true }).waitFor();
+        assert.equal(await page.getByRole('button', { name: '单量子版', exact: true }).count(), 0);
         await font();
         checks.keyboardKeys = await page.locator('.piano-key').count();
         assert.equal(checks.keyboardKeys, 25);
@@ -155,8 +156,8 @@ async function main() {
         const saved = await page.evaluate(() => localStorage.getItem('q1synth.project.v1'));
         assert.ok(JSON.parse(saved).program.qubits.length === 6);
         await page.getByLabel('工程名称').fill('未保存的修改');
-        await page.getByRole('button', { name: '单量子版', exact: true }).click();
-        await page.getByRole('button', { name: '多量子工作台', exact: true }).click();
+        await page.getByRole('button', { name: '演奏模式', exact: true }).click();
+        await page.getByRole('button', { name: '退出演奏', exact: true }).click();
         assert.equal(await page.getByLabel('工程名称').inputValue(), '未保存的修改');
         assert.ok(await page.getByLabel('添加量子比特', { exact: true }).isDisabled());
         await page.locator('input[type=file]').setInputFiles({
@@ -169,7 +170,7 @@ async function main() {
         await page.waitForFunction(() => document.querySelector('[aria-label="工程名称"]').value === '浏览器验收');
         assert.equal(await page.getByLabel('工程名称').inputValue(), '浏览器验收');
         await page.reload();
-        await page.getByRole('button', { name: '单量子版', exact: true }).waitFor();
+        await page.getByRole('button', { name: '演奏模式', exact: true }).waitFor();
         await font();
         assert.equal(await page.getByLabel('工程名称').inputValue(), '浏览器验收');
         assert.ok(await page.getByLabel('添加量子比特', { exact: true }).isDisabled());
@@ -178,7 +179,7 @@ async function main() {
         await page.getByRole('button', { name: '量子比特', exact: true }).click();
         for (const width of [390, 320]) {
             await page.setViewportSize({ width, height: 844 });
-            assert.ok(await page.getByRole('button', { name: '单量子版', exact: true }).isVisible());
+            assert.equal(await page.getByRole('button', { name: '单量子版', exact: true }).count(), 0);
             checks[`overflow${width}`] = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth);
             assert.equal(checks[`overflow${width}`], false);
             const piano = await page.locator('.piano').boundingBox();
@@ -558,6 +559,19 @@ async function main() {
         assert.equal(await cell(3, 2).innerText(), '●');
         await tab('量子比特');
         assert.match(await page.locator('.probability-list').innerText(), /\|0011⟩\s+100\.0%/);
+        await tab('量子电路');
+        const controlPoint = number => page.getByRole('button', { name: `第 3 门控制点 ${number}`, exact: true });
+        await dragTo(controlPoint(1), cell(1, 0));
+        assert.equal(await cell(1, 2).locator('.wire-control').getAttribute('aria-label'), '第 3 门控制点 1');
+        await dragTo(controlPoint(2), cell(2, 2));
+        assert.equal(await cell(2, 2).locator('.wire-control').getAttribute('aria-label'), '第 3 门控制点 2');
+        assert.equal(await cell(3, 2).locator('.wire-gate').innerText(), 'CCX');
+        await dragTo(editor(3), cell(0, 2), 0.25);
+        assert.equal(await cell(0, 2).locator('.wire-gate').innerText(), 'CCX');
+        await dragTo(editor(3), cell(1, 2), 0.25);
+        assert.equal(await cell(1, 2).locator('.wire-gate').innerText(), 'CCX');
+        assert.equal(await cell(0, 2).locator('.wire-control').getAttribute('aria-label'), '第 3 门控制点 1');
+        assert.deepEqual(await gateOrder(), ['X', 'X', 'CCX']);
         await tab('映射');
         const modulation = page.getByLabel('调制来源', { exact: true });
         const oldSource = await modulation.inputValue();
@@ -578,7 +592,9 @@ async function main() {
         await page.getByLabel('保存工程', { exact: true }).click();
         await page.reload();
         await tab('量子电路');
-        assert.equal(await cell(3, 2).innerText(), '●');
+        assert.equal(await cell(1, 2).locator('.wire-gate').innerText(), 'CCX');
+        assert.equal(await cell(0, 2).locator('.wire-control').getAttribute('aria-label'), '第 3 门控制点 1');
+        assert.equal(await cell(2, 2).locator('.wire-control').getAttribute('aria-label'), '第 3 门控制点 2');
         await tab('映射');
         assert.equal(await lock.getAttribute('aria-pressed'), 'true');
         assert.equal(await modulation.inputValue(), oldSource);

@@ -11,6 +11,10 @@ import {
 import { incrementQubitBy, stop, setDisabled, collapseSynth } from '../synthesis/synthesisSlice';
 import { sendQasm, receiveQasm, createMeasurementSocket } from './socket';
 
+declare global {
+    interface Window { qusynth?: DataState }
+}
+
 export interface MeasureArgs {
     x: number 
     y: number 

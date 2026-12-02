@@ -33,20 +33,22 @@ MIDI 页可学习各量子比特的 θ/φ、总音量和 Z 测量；选择目标
 已保持的音符和正在进行的测量会继续。
 量子电路页可从门库拖入指定线路，也可拖动已放置的门改变顺序或目标线路。
 落在一格的左侧或右侧决定先后。点选图上的门或列表中的门名仍可编辑门型、控制位和角度。
+CCX 的两个控制点和目标门可分别拖动。拖到同门已有端点的线路时，两个角色交换。
 映射页可从布洛赫球的输出端拖到声音参数，也可依次点击输出和输入端子。
 可继续通过下拉框选择来源、按当前球筛选、查看读数，以及用 ⇄ 交换 A/B 两端。
 声音页按音源参数、包络、音高与增益、效果分组。颗粒音源显示当前采样的波形，
 可拖动循环起止点，也可用滑杆调整。已接线的端点显示当前映射值。
 独立采样器支持变调、单次触发和循环。波表音源有两套四帧波表，可在发声时连续扫描，
 并对采样器和波表分别设置截止频率与共振。音源、播放区间、波表位置和连线均随预设保存。
-“经典视图”保留原单量子位界面与八槽位预设；下文的旧英文说明针对经典视图。
-新工作台执行本地状态向量模拟，不通过旧 QASM 或 OSC 路径发送数据。
+网站入口统一打开多量子工作台，测量由浏览器内的状态向量模拟器执行。
 电路引擎使用的 Quantum Circuit 许可见 `public/quantum-circuit-LICENSE.txt`。
 
 模块状态和验收边界见 `docs/development-status.md`；设计与实现记录见
 `DESIGN.md` 和 `docs/design/README.md`。
 
 正式站 [Q1Synth](https://q1synth.pages.dev/)。
+
+以下英文段落保留上游版本的历史用法。当前应用的运行、控制和保存流程见上文。
 
 ## New Features
 In addition to the original functionality, this version of Q1Synth introduces quantum gate operations. Quantum gates manipulate the state of qubits in various ways, allowing for more complex quantum computations and experiments. This extension provides users with additional controls and parameters to apply different quantum gates and observe their effects on qubit states.
