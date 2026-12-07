@@ -315,6 +315,26 @@ async function main() {
         assert.equal(await page.getByRole('button', { name: '退出演奏', exact: true }).isVisible(), true);
         assert.equal(await quickPanel.isVisible(), false);
         checks.quickPerformanceLearning = true;
+
+        await page.setViewportSize({ width: 1440, height: 1000 });
+        await page.getByRole('button', { name: '退出演奏', exact: true }).click();
+        await tab('MIDI');
+        await learn('q0 θ').click();
+        await cc(15, 52, 1);
+        await page.getByRole('button', { name: '预设', exact: true }).click();
+        await page.getByRole('button', { name: '载入冷雾颗粒', exact: true }).click();
+        assert.equal(await page.getByLabel('工程名称').inputValue(), '冷雾颗粒');
+        assert.equal(await row('q0 θ').locator('code').textContent(), 'CC 15');
+        await cc(15, 92, 1);
+        await settleAngles();
+        assert.equal(await row('q0 θ').locator('output').textContent(), '92');
+        await tab('量子比特');
+        const stage = page.locator('.bloch-stage').first();
+        const beforePresetMotion = await stage.getAttribute('data-rotation');
+        await cc(15, 38, 1);
+        await settleAngles();
+        assert.notEqual(await stage.getAttribute('data-rotation'), beforePresetMotion);
+        checks.factoryPresetKeepsLearnedMidi = true;
         assert.deepEqual(errors, []);
         checks.errors = errors;
         checks.midiTransport = 'Simulated MIDIAccess raw bytes into WebMidi and actual Web Audio; physical hardware not tested';

@@ -1,4 +1,5 @@
-import { actiasPerformancePresets, factoryProject } from './presets';
+import { actiasPerformancePresets, factoryPresets, factoryProject } from './presets';
+import type { MidiMapping } from '../midi/midiMappings';
 import { decodeProject, encodeProject } from './project';
 import { formatQuantumParams } from '../patching/patchingSlice';
 import { runCircuit } from '../quantum/engine';
@@ -65,4 +66,16 @@ test('early wavegrid projects recover new global controls while keeping grid geo
     expect(decodeProject(JSON.stringify(project)).synthesis.params.xParams.some(p => p.id === 'semitone')).toBe(true);
     params.yParams = params.yParams.filter(param => param.id !== 'gridSize');
     expect(() => decodeProject(JSON.stringify(project))).toThrow('参数数据缺失');
+});
+
+test('loading Cold Fog keeps learned MIDI controls for its wires', () => {
+    const coldFog = factoryPresets.find(preset => preset.name === '冷雾颗粒')!;
+    const mappings: MidiMapping[] = [
+        { target: 'theta', qubit: 'q0', channel: 1, controller: 15 },
+        { target: 'phi', qubit: 'q2', channel: 1, controller: 16 },
+        { target: 'lambda', qubit: 'q3', channel: 1, controller: 17 },
+        { target: 'measure', channel: 1, controller: 18 },
+    ];
+    const reloaded = factoryProject(coldFog, 0.5, 2, mappings);
+    expect(reloaded.midiMappings).toEqual([mappings[0], mappings[1], mappings[3]]);
 });

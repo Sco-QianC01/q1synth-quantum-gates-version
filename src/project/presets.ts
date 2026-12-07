@@ -317,10 +317,12 @@ export function factoryProject(preset: FactoryPreset, volume: number, currentMea
             ...param, values: param.id === 'volume' ? [volume] : preset.values[param.id] ?? param.values,
         }))]));
     const samples = preset.sampleSource ? [preset.sampleSource] : baseline.samples;
+    const compatibleMappings = currentMappings.filter(mapping => !mapping.qubit ||
+        preset.program.qubits.some(qubit => qubit.id === mapping.qubit));
+    const mappings = addMissingMappings(compatibleMappings, preset.midiMappings ?? []);
     return decodeProject(encodeProject(preset.name, preset.program, preset.routes, {
         ...baseline, params, samples, sample: preset.sampleSource ? 0 : baseline.sample, measureTime: preset.measureTime ?? currentMeasureTime,
-    }, preset.midiMappings && addMissingMappings(currentMappings.filter(mapping => !mapping.qubit ||
-        preset.program.qubits.some(qubit => qubit.id === mapping.qubit)), preset.midiMappings)));
+    }, mappings));
 }
 
 export const presetSlots = Array.from({ length: 8 }, (_, i) => i + 1);
