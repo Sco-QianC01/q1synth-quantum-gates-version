@@ -91,6 +91,19 @@ async function main() {
         await page.locator('.bloch-stage').waitFor();
         await page.waitForFunction(() => document.querySelector('[aria-label="MIDI 输入"]').value === 'qa-midi');
         await font();
+        for (const [width, height] of [[1366, 768], [390, 844]]) {
+            await page.setViewportSize({ width, height });
+            const layout = await page.locator('.bloch-overview-item.selected').evaluate(card => {
+                const bottom = card.getBoundingClientRect().bottom;
+                return {
+                    framed: getComputedStyle(card).borderColor !== 'rgba(0, 0, 0, 0)',
+                    canvasFits: card.querySelector('canvas').getBoundingClientRect().bottom <= bottom,
+                    readoutFits: card.querySelector('.vector-values').getBoundingClientRect().bottom <= bottom,
+                };
+            });
+            assert.deepEqual(layout, { framed: false, canvasFits: true, readoutFits: true }, 'Single Bloch sphere at width ' + width);
+        }
+        await page.setViewportSize({ width: 1440, height: 1000 });
         await page.evaluate(() => {
             window.__rotations = [];
             const sphere = document.querySelector('.bloch-stage');

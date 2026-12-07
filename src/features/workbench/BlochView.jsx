@@ -221,7 +221,7 @@ export default function BlochView({ vector, rotation = identityRotation, label, 
         const resize = () => {
             if (disposed) return;
             const width = Math.max(element.clientWidth, 1), height = Math.max(element.clientHeight, 1);
-            renderer.setSize(width, height);
+            renderer.setSize(width, height, false);
             const aspect = width / height;
             camera.left = -1.3 * Math.max(aspect, 1);
             camera.right = -camera.left;
