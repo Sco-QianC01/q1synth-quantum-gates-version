@@ -1,6 +1,6 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { blochCameraPosition, directionThreshold, identityRotation } from '../../quantum/rotation';
+import { blochCameraPosition, directionThreshold, getOutputAngles, identityRotation } from '../../quantum/rotation';
 
 export default function BlochView({ vector, rotation = identityRotation, label, disabled = false, onRotate, onPhase }) {
     const host = useRef(null);
@@ -66,15 +66,6 @@ export default function BlochView({ vector, rotation = identityRotation, label, 
         gridGeometry.setAttribute('position', new THREE.Float32BufferAttribute(gridVertices, 3));
         grid.add(new THREE.LineSegments(gridGeometry, gridMaterial));
         const colors = [0xff887b, 0x66d1bb, 0xe67db7];
-        colors.forEach((color, index) => {
-            const ring = new THREE.Mesh(
-                new THREE.TorusGeometry(1, 0.004, 6, 128),
-                new THREE.MeshBasicMaterial({ color, transparent: true, opacity: index === 1 ? 0.45 : 0.8 }),
-            );
-            if (index === 0) ring.rotation.y = Math.PI / 2;
-            if (index === 2) ring.rotation.x = Math.PI / 2;
-            grid.add(ring);
-        });
         const directions = [
             new THREE.Vector3(1.17, 0, 0), new THREE.Vector3(0, 0, -1.17), new THREE.Vector3(0, 1.17, 0),
         ];
@@ -83,7 +74,10 @@ export default function BlochView({ vector, rotation = identityRotation, label, 
             new THREE.LineBasicMaterial({ color: colors[index], opacity: 0.25, transparent: true }),
         )));
         const point = new THREE.Mesh(new THREE.SphereGeometry(0.025, 16, 12), new THREE.MeshBasicMaterial({ color: 0xfffaf0 }));
-        const arrow = new THREE.ArrowHelper(new THREE.Vector3(0, 1, 0), new THREE.Vector3(), 1, 0xfffaf0, 0.08, 0.035);
+        const ringGeometry = new THREE.TorusGeometry(1, 0.008, 8, 128);
+        const meridian = new THREE.Mesh(ringGeometry, new THREE.MeshBasicMaterial({ color: 0xff695a }));
+        const latitude = new THREE.Mesh(ringGeometry, new THREE.MeshBasicMaterial({ color: 0xffa552 }));
+        latitude.rotation.x = Math.PI / 2;
         const halo = new THREE.Mesh(
             new THREE.TorusGeometry(0.063, 0.01, 6, 40),
             new THREE.MeshBasicMaterial({ color: 0x9ce4d4, transparent: true, opacity: 0.85, depthTest: false }),
@@ -91,26 +85,12 @@ export default function BlochView({ vector, rotation = identityRotation, label, 
         halo.quaternion.copy(camera.quaternion);
         halo.renderOrder = 2;
         halo.visible = false;
-        scene.add(arrow, point, halo);
-        const trailGeometry = new THREE.BufferGeometry();
-        const trailPositions = new Float32Array(96 * 3);
-        const trailColors = new Float32Array(96 * 3);
-        trailGeometry.setAttribute('position', new THREE.BufferAttribute(trailPositions, 3));
-        trailGeometry.setAttribute('color', new THREE.BufferAttribute(trailColors, 3));
-        const trail = new THREE.Line(trailGeometry, new THREE.LineBasicMaterial({
-            vertexColors: true, transparent: true, opacity: 0.75, depthWrite: false,
-        }));
-        trailGeometry.setDrawRange(0, 0);
-        scene.add(trail);
-        const history = [];
-        const trailColor = new THREE.Color(0xa8e1d4);
-        const background = new THREE.Color(0x3b3b3b);
+        scene.add(meridian, latitude, point, halo);
 
         const canvas = renderer.domElement;
         const axis = new THREE.Vector3();
         const delta = new THREE.Quaternion();
         const pendingRotation = new THREE.Quaternion();
-        const sampleColor = new THREE.Color();
         let drag = null;
         let frame = 0;
         let drawing = false;
@@ -129,23 +109,13 @@ export default function BlochView({ vector, rotation = identityRotation, label, 
             hasPendingRotation = false;
             if (!latest.current.disabled) latest.current.onRotate?.([x, -z, y, w]);
         };
-        const tick = now => {
+        const tick = () => {
             frame = 0;
             if (disposed) return;
             drawing = true;
             commitRotation();
-            while (history.length && now - history[0].time > 350) history.shift();
-            history.forEach((sample, i) => {
-                sample.position.toArray(trailPositions, i * 3);
-                const strength = THREE.MathUtils.clamp(1 - (now - sample.time) / 350, 0, 1);
-                sampleColor.copy(background).lerp(trailColor, strength).toArray(trailColors, i * 3);
-            });
-            trailGeometry.setDrawRange(0, history.length);
-            trailGeometry.attributes.position.needsUpdate = true;
-            trailGeometry.attributes.color.needsUpdate = true;
             render();
             drawing = false;
-            if (history.length) schedule();
         };
         const schedule = () => {
             if (!disposed && !drawing && !frame) frame = requestAnimationFrame(tick);
@@ -192,7 +162,7 @@ export default function BlochView({ vector, rotation = identityRotation, label, 
             if (!drag) return;
             const { id } = drag;
             drag = null;
-            halo.visible = !arrow.visible;
+            halo.visible = !point.visible;
             stage.current?.removeAttribute('data-dragging');
             if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
             schedule();
@@ -236,7 +206,7 @@ export default function BlochView({ vector, rotation = identityRotation, label, 
             });
             render();
         };
-        sceneRef.current = { camera, point, arrow, halo, history, schedule, cancel };
+        sceneRef.current = { camera, point, meridian, latitude, halo, schedule, cancel };
         const observer = new ResizeObserver(resize);
         observer.observe(element);
         resize();
@@ -251,11 +221,13 @@ export default function BlochView({ vector, rotation = identityRotation, label, 
             canvas.removeEventListener('lostpointercapture', pointerCancel);
             window.removeEventListener('blur', cancel);
             sceneRef.current = null;
+            const geometries = new Set();
             const materials = new Set();
             scene.traverse(object => {
-                object.geometry?.dispose();
+                if (object.geometry) geometries.add(object.geometry);
                 (Array.isArray(object.material) ? object.material : [object.material]).filter(Boolean).forEach(material => materials.add(material));
             });
+            geometries.forEach(geometry => geometry.dispose());
             materials.forEach(material => material.dispose());
             renderer.dispose();
             renderer.domElement.remove();
@@ -269,24 +241,21 @@ export default function BlochView({ vector, rotation = identityRotation, label, 
         const view = sceneRef.current;
         if (!view) return;
         const position = new THREE.Vector3(x, z, -y);
-        if (view.point.position.distanceTo(position) > 0.00001 && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-            if (view.history.length >= 96) view.history.shift();
-            view.history.push({ position: position.clone(), time: performance.now() });
-        }
+        const { theta, phi } = getOutputAngles({ x, y, z, radius }, [qx, qy, qz, qw]);
+        const latitudeRadius = Math.sin(theta);
+        view.meridian.rotation.y = phi;
+        view.latitude.position.y = Math.cos(theta);
+        view.latitude.scale.set(latitudeRadius, latitudeRadius, 1);
+        view.latitude.visible = latitudeRadius > directionThreshold;
         view.point.position.copy(position);
+        view.point.visible = !mixed;
         if (mixed) {
             view.halo.position.set(0, 1, 0).applyQuaternion(new THREE.Quaternion(qx, qz, -qy, qw));
         } else view.halo.position.copy(position);
         view.halo.visible = mixed || Boolean(stage.current?.hasAttribute('data-dragging'));
-        const length = position.length();
-        view.arrow.visible = !mixed;
-        if (view.arrow.visible) {
-            view.arrow.setDirection(position.clone().normalize());
-            view.arrow.setLength(length, Math.min(0.08, length / 3), Math.min(0.035, length / 6));
-        }
         if (disabled) view.cancel();
         view.schedule();
-    }, [x, y, z, mixed, qx, qy, qz, qw, disabled]);
+    }, [x, y, z, radius, mixed, qx, qy, qz, qw, disabled]);
 
     return <div ref={stage} className="bloch-stage" role="group" aria-roledescription="三维旋转控制" tabIndex={0} aria-disabled={disabled}
         title={mixed ? '完全混合态，空环显示旋转方向' : undefined}

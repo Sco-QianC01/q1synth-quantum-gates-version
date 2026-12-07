@@ -17,6 +17,11 @@ export const midiSource = ({ channel, controller }: Pick<MidiMapping, 'channel' 
 
 export const isMidiTrigger = (target: MidiTarget['target']) => target === 'measure' || target === 'drone';
 
+export type MidiAngleMapping = Extract<MidiMapping, { qubit: string }>;
+export function isMidiAngle(mapping: MidiMapping): mapping is MidiAngleMapping {
+    return mapping.target === 'theta' || mapping.target === 'phi' || mapping.target === 'lambda';
+}
+
 export function referenceMidiMappings(qubit: string): MidiMapping[] {
     const globals: GlobalTarget[] = ['volume', ...envelopeTargets, 'measure', 'drone'];
     const axes = ['theta', 'phi', 'lambda'] as const;
@@ -68,17 +73,22 @@ export function validateMidiMappings(value: unknown, program?: QuantumProgram): 
     return true;
 }
 
-export const applyMidiControl = (mapping: MidiMapping, value: number): AppThunk => (dispatch, getState) => {
+export const applyMidiControl = (mapping: MidiMapping, value: number): AppThunk => dispatch => {
     if (!isMidiMapping(mapping) || !Number.isInteger(value) || value < 0 || value > 127) return;
     if (isMidiTrigger(mapping.target)) return;
-    if (mapping.target !== 'lambda' && mapping.target !== 'theta' && mapping.target !== 'phi') {
+    if (!isMidiAngle(mapping)) {
         dispatch(setParam({ id: mapping.target, valuesI: 0, value: value / 127 }));
         return;
     }
+    dispatch(applyMidiAngle(mapping, value));
+};
+
+export const applyMidiAngle = (mapping: MidiAngleMapping, value: number): AppThunk => (dispatch, getState) => {
+    if (!isMidiMapping(mapping) || !Number.isFinite(value) || value < 0 || value > 127 || getState().quantum.transition) return;
     const angle = mapping.target !== 'phi' || mapping.unipolar ? value / 127 :
         (value - 64) / (value < 64 ? 64 : 63);
     if (mapping.target === 'lambda') {
-        if (!getState().quantum.transition) dispatch(setQubitAngle({ id: mapping.qubit, axis: 'lambda', value: angle * Math.PI }));
+        dispatch(setQubitAngle({ id: mapping.qubit, axis: 'lambda', value: angle * Math.PI }));
         return;
     }
     dispatch(setOutputAngle(mapping.qubit, mapping.target, angle * Math.PI));

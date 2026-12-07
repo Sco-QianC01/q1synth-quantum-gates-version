@@ -272,7 +272,7 @@ const actiasAxes = { x: 'lambda', y: 'phi', z: 'theta' } as const;
 const actiasParamIds: Record<string, string> = {
     vol: 'amp', op2gain: 'modi', res: 'resonance', dist: 'distWet',
     loop: 'samplerLoop', rate: 'samplerRate', tablesize: 'gridSize',
-    rows: 'gridRows', xlfo: 'gridXRate', ylfo: 'gridYRate',
+    rows: 'gridRows', xlfo: 'gridXRate', ylfo: 'gridYRate', octave: 'oct',
 };
 const percentage = new Set(['cutoff', 'res', 'reverb', 'delay', 'chorus', 'chdepth', 'crush', 'locut', 'dist', 'rsize', 'dcolour']);
 
@@ -280,17 +280,17 @@ const percentage = new Set(['cutoff', 'res', 'reverb', 'delay', 'chorus', 'chdep
 export const actiasPerformancePresets: FactoryPreset[] = actiasExamples.map(example => {
     const params = Object.values(synthReducer(undefined, setSynth(example.synth)).params).flat();
     const values: Record<string, number[]> = {};
-    for (const [key, endpoints] of Object.entries(example.ranges)) {
+    for (const [key, endpoints] of Object.entries({ ...example.ranges, ...example.voicing.ranges })) {
         const id = actiasParamIds[key] ?? key;
         const param = params.find(item => item.id === id)!;
         values[id] = endpoints.map(value => {
             if (percentage.has(key)) return value / 100;
             if (key === 'hicut') return 1 - value / 100;
-            const physical = key === 'dfb' ? value / 100 : value;
+            const physical = key === 'dfb' ? value / 100 : key === 'octave' ? value + 5 : value;
             return Math.min(1, Math.max(0, (physical - param.min) / (param.max - param.min)));
         });
     }
-    example.envelopes.forEach((envelope, index) => {
+    [example.voicing.amplitudeEnvelope, example.envelopes[1]].forEach((envelope, index) => {
         ['a', 'd', 's', 'r'].forEach((key, i) => {
             const id = index ? 'mod' + key : key;
             values[id] = [envelope[i] / params.find(param => param.id === id)!.max];

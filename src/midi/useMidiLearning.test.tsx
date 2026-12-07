@@ -33,6 +33,71 @@ function control(controller: number, value: number, channel = 1) {
 }
 function learn(target: MidiTarget) { act(() => api.learn(target)); }
 beforeEach(() => jest.clearAllMocks());
+afterEach(() => jest.restoreAllMocks());
+
+function angleFrames() {
+    let now = 0;
+    let id = 0;
+    const callbacks = new Map<number, FrameRequestCallback>();
+    jest.spyOn(performance, 'now').mockImplementation(() => now);
+    jest.spyOn(window, 'requestAnimationFrame').mockImplementation(callback => {
+        callbacks.set(++id, callback);
+        return id;
+    });
+    jest.spyOn(window, 'cancelAnimationFrame').mockImplementation(frame => { callbacks.delete(frame); });
+    return (elapsed = 16) => act(() => {
+        now += elapsed;
+        const pending = Array.from(callbacks.values());
+        callbacks.clear();
+        pending.forEach(callback => callback(now));
+    });
+}
+
+test('a 1,000-message angle burst uses the latest value in one frame and eases nearby reversals', () => {
+    const frame = angleFrames();
+    const { store } = setup();
+    act(() => { store.dispatch(setMidiMapping({ target: 'theta', qubit: 'q0', controller: 21, channel: 1 })); });
+    const z = () => getQuantumOutput(store.getState()).blochVectors[0].z;
+    const at = (value: number) => Math.cos(value * Math.PI / 127);
+    const updates = jest.fn();
+    store.subscribe(updates);
+    act(() => {
+        control(21, 60);
+        expect(z()).toBeCloseTo(at(60), 8);
+        for (let i = 0; i < 1000; i++) control(21, i % 2 ? 62 : 61);
+    });
+    expect(updates).toHaveBeenCalledTimes(1);
+    expect(api.values.get('1:21')).toBe(62);
+    frame();
+    expect(updates).toHaveBeenCalledTimes(2);
+    expect(z()).toBeCloseTo(at(61.3), 8);
+    act(() => control(21, 59));
+    frame();
+    expect(z()).toBeCloseTo(at(59.805), 8);
+    frame();
+    expect(z()).toBeCloseTo(at(59), 8);
+    frame();
+    expect(updates).toHaveBeenCalledTimes(4);
+});
+
+test('angles catch up after a dropped frame and never replay a retired device or cancelled queue', () => {
+    const frame = angleFrames();
+    const { store } = setup();
+    act(() => { store.dispatch(setMidiMapping({ target: 'theta', qubit: 'q0', controller: 21, channel: 1 })); });
+    const z = () => getQuantumOutput(store.getState()).blochVectors[0].z;
+    act(() => { control(21, 60); control(21, 61); });
+    frame(64);
+    expect(z()).toBeCloseTo(Math.cos(61 * Math.PI / 127), 8);
+    act(() => {
+        control(21, 62); control(21, 127);
+        store.dispatch(setActiveInput('two'));
+    });
+    frame();
+    expect(z()).toBeCloseTo(Math.cos(62 * Math.PI / 127), 8);
+    act(() => { control(21, 63); control(21, 127); api.cancel(); });
+    frame();
+    expect(z()).toBeCloseTo(Math.cos(63 * Math.PI / 127), 8);
+});
 
 test('learning consumes exactly one event, then uses fresh mappings even within one input burst', () => {
     const { store } = setup();
@@ -127,6 +192,7 @@ test('disabled inputs cannot enter learning and retired callbacks cannot change 
 
 
 test('reference CCs play both envelopes, volume, angles and edge-triggered actions after restore', () => {
+    const frame = angleFrames();
     const { store } = setup();
     const project = factoryProject(actiasPerformancePresets[0], 0.4);
     act(() => { store.dispatch(replaceMidiMappings(decodeProject(JSON.stringify(project)).midiMappings)); });
@@ -149,6 +215,7 @@ test('reference CCs play both envelopes, volume, angles and edge-triggered actio
     expect(onDrone).toHaveBeenCalledTimes(2);
     expect(onMeasure).toHaveBeenCalledTimes(2);
     act(() => control(13, 64));
+    frame();
     expect(store.getState().quantum.program.qubits[0].lambda).toBeCloseTo(64 / 127 * Math.PI);
     expect(getQuantumOutput(store.getState()).blochVectors[0].y).toBeGreaterThan(0.9);
 });

@@ -12,6 +12,7 @@ interface ActiasExample {
     axes: Record<string, 'x' | 'y' | 'z'>;
     seconds?: number;
     sample?: string;
+    voicing: { ranges: Record<string, [number, number]>; amplitudeEnvelope: number[] };
 }
 
 export const actiasExamples: ActiasExample[] = [
@@ -29,6 +30,10 @@ export const actiasExamples: ActiasExample[] = [
             op2ratio: [0.5, 5], op2gain: [0, 1],
         },
         axes: { op2ratio: 'z', op2gain: 'y', pan: 'x', semitone: 'y', reverb: 'z' },
+        voicing: {
+            ranges: { vol: [0.13, 0.13], octave: [-1, -1] },
+            amplitudeEnvelope: [0.01, 0.15, 0.5, 0.81],
+        },
     },
     {
         name: 'CT glass synth', synth: 'fm',
@@ -45,6 +50,10 @@ export const actiasExamples: ActiasExample[] = [
             op3fb: [0, 1],
         },
         axes: { reverb: 'x', delay: 'x', dtime: 'y', op2gain: 'z', dfb: 'y', op3gain: 'y', pan: 'y' },
+        voicing: {
+            ranges: { vol: [0.94, 0.94], locut: [19, 16], semitone: [-0.4, -0.4], op2gain: [0.52, 0], dfb: [70, 50] },
+            amplitudeEnvelope: [0.30, 0.0873, 0.2791, 1],
+        },
     },
     {
         name: 'ct resonant combs', synth: 'sampler',
@@ -61,6 +70,12 @@ export const actiasExamples: ActiasExample[] = [
             rate: [0.25, 2], cutoff: [100, 43.45], res: [14.43, 45.67],
         },
         axes: { rate: 'z', loopsize: 'y', reverb: 'z', res: 'z', cutoff: 'y', dfb: 'y', delay: 'y', dist: 'x', hicut: 'y' },
+        voicing: {
+            ranges: { vol: [0.10, 0.10], delay: [30, 64], dfb: [35, 52],
+                reverb: [0, 33], rsize: [15, 48], dcolour: [39, 58], dist: [0, 32],
+                crush: [0, 0], hicut: [91, 86], locut: [2, 2] },
+            amplitudeEnvelope: [0.58, 0.15, 0.5, 0.75],
+        },
     },
     {
         name: 'ct drone pads', synth: 'wavegrid',
@@ -78,5 +93,10 @@ export const actiasExamples: ActiasExample[] = [
             ylfo: [0.18, 0.03], cutoff: [1.25, 20.78], res: [18.07, 49.75],
         },
         axes: { cutoff: 'z', ylfo: 'y', xlfo: 'z', reverb: 'x', pan: 'y', rows: 'x', delay: 'x', dtime: 'y' },
+        voicing: {
+            ranges: { vol: [0.16, 0.16], locut: [7, 25], cutoff: [2.5, 28],
+                delay: [18, 62], rsize: [32, 58] },
+            amplitudeEnvelope: [0.88, 0.48, 0.6884, 1.16],
+        },
     },
 ];

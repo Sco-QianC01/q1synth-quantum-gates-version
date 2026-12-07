@@ -47,6 +47,8 @@ async function main() {
     const row = name => page.getByRole('row').filter({ has: page.getByRole('rowheader', { name, exact: true }) });
     const midi = (data, id) => page.evaluate(({ data, id }) => window.__midi(data, id), { data, id });
     const cc = (controller, value, channel = 2, id) => midi([0xB0 + channel - 1, controller, value], id);
+    const settleAngles = () => page.evaluate(() => new Promise(resolve =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     const idle = () => page.getByRole('button', { name: '测量 Z', exact: true }).waitFor();
     async function peak() {
         return page.evaluate(async () => {
@@ -85,8 +87,10 @@ async function main() {
         await cc(21, 127, 1);
         assert.equal((await vector()).z, 1, 'Wrong MIDI channel changed the qubit');
         await cc(21, 127);
+        await settleAngles();
         assert.equal((await vector()).z, -1);
         await cc(21, 64);
+        await settleAngles();
         checks.theta = await vector();
         assert.ok(Math.hypot(checks.theta.x, checks.theta.y) > 0.99 && Math.abs(checks.theta.z) < 0.02,
             `Polar control missed the equator: ${JSON.stringify(checks.theta)}`);
@@ -98,14 +102,30 @@ async function main() {
         checks.phiCenter = await vector();
         assert.ok(checks.phiCenter.x > 0.99 && Math.abs(checks.phiCenter.y) < 0.01);
         await cc(22, 127);
+        await settleAngles();
         checks.phi = await vector();
         assert.ok(checks.phi.x < -0.99 && Math.abs(checks.phi.y) < 0.01);
         await cc(21, 0);
         await cc(22, 32);
+        await settleAngles();
         assert.equal((await vector()).z, 1);
         await cc(21, 64);
+        await settleAngles();
         checks.azimuthAtPole = await vector();
         assert.ok(checks.azimuthAtPole.y < -0.99 && Math.abs(checks.azimuthAtPole.x) < 0.01);
+        const burst = (first, last) => page.evaluate(({ first, last }) => {
+            const step = Math.sign(last - first);
+            for (let value = first; value !== last; value += step) window.__midi([0xB1, 21, value]);
+            window.__midi([0xB1, 21, last]);
+        }, { first, last });
+        await burst(65, 105);
+        await settleAngles();
+        checks.angleBurstForward = await vector();
+        assert.ok(Math.abs(checks.angleBurstForward.z - Math.cos(105 * Math.PI / 127)) < 0.002);
+        await burst(104, 64);
+        await settleAngles();
+        checks.angleBurstReverse = await vector();
+        assert.ok(Math.abs(checks.angleBurstReverse.z - Math.cos(64 * Math.PI / 127)) < 0.002);
         await tab('MIDI');
         checks.learningPeak = await peak();
         assert.ok(checks.learningPeak < 0.001, 'Learning unexpectedly started a voice');
@@ -282,6 +302,7 @@ async function main() {
         await learn('q1 θ').click();
         await cc(23, 32, 3);
         await cc(23, 127, 3);
+        await settleAngles();
         assert.equal(await row('q1 θ').locator('code').textContent(), 'CC 23');
         assert.equal(await row('q1 θ').locator('output').textContent(), '127');
         assert.match(await page.locator('.bloch-stage').nth(1).getAttribute('aria-label'), / z -1\.000/);

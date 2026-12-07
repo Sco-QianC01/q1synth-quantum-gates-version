@@ -16,7 +16,11 @@ test.each(actiasPerformancePresets)('restores the UAT circuit and playable contr
     expect(result.probabilities[1]).toBeCloseTo(Math.sin(program.qubits[0].theta / 2) ** 2, 12);
     const controls = formatQuantumParams(state, routes, program, result);
     expect(Object.values(controls).every(Number.isFinite)).toBe(true);
-    expect(controls.amp).toBe(0.75);
+    expect(controls.amp).toBeGreaterThan(0.02);
+    expect(controls.amp).toBeLessThan(1);
+    if (preset.name === 'a demo') expect(controls.oct).toBe(4);
+    if (preset.name === 'CT glass synth') expect(controls.semitone).toBe(-0.4);
+    if (preset.synth === 'sampler') expect(controls.dfb).toBeLessThan(0.53);
     expect(midiMappings.map(mapping => mapping.controller)).toEqual(Array.from({ length: 14 }, (_, i) => i));
     if (preset.synth === 'wavegrid') {
         expect(controls.gridSize).toBe(256);

@@ -6,6 +6,7 @@ async function main() {
     const page = await browser.newPage({ viewport: { width: 1460, height: 960 } });
     const errors = [];
     const levels = {};
+    const playingChecks = {};
     page.on('pageerror', error => errors.push(error.message));
     page.on('dialog', dialog => dialog.accept(dialog.type() === 'prompt' ? '两线演奏' : undefined));
     await page.addInitScript(() => {
@@ -71,24 +72,44 @@ async function main() {
             await page.locator('.drone-button').click();
             await page.locator('[data-midi-note="60"]').click();
             levels[name] = await level();
-            assert.ok(levels[name] > 0.0001, name + ' failed to produce audio: ' + levels[name] + ' ' + errors.join(', '));
-            if (name === 'ct drone pads') {
-                await button('量子比特').click();
+            assert.ok(levels[name] > 0.0001 && levels[name] < 0.97, name + ' invalid held-note level: ' + levels[name]);
+            if (name !== '冷雾颗粒') {
+                const stage = page.locator('.bloch-stage').first();
+                const sphere = stage.locator('canvas');
+                const parameter = {
+                    'a demo': 'op2ratio', 'CT glass synth': 'modi', 'ct resonant combs': 'samplerRate', 'ct drone pads': 'gridRows',
+                }[name];
+                const routedValue = page.locator('.performance-side [data-patch-param="' + parameter + '"] .route-name output');
+                const originalParameter = await routedValue.textContent();
+                const phaseDrag = name === 'ct drone pads';
                 const phase = page.getByLabel('q0 lambda', { exact: true });
-                const before = Number(await phase.inputValue());
-                const sphere = page.locator('.bloch-canvas canvas').first();
+                const before = phaseDrag ? Number(await phase.inputValue()) : await stage.getAttribute('data-rotation');
+                await sphere.scrollIntoViewIfNeeded();
                 const box = await sphere.boundingBox();
                 assert.ok(box && box.width > 40);
                 const x = box.x + box.width / 2, y = box.y + box.height / 2;
-                await page.keyboard.down('Shift');
+                if (phaseDrag) await page.keyboard.down('Shift');
                 await page.mouse.move(x, y);
                 await page.mouse.down();
-                await page.mouse.move(x + box.width * 0.16, y, { steps: 12 });
+                await page.mouse.move(x + box.width * 0.13, y + (phaseDrag ? 0 : box.height * 0.17), { steps: 12 });
                 await page.mouse.up();
-                await page.keyboard.up('Shift');
-                assert.ok(Number(await phase.inputValue()) > before + 1);
+                if (phaseDrag) {
+                    await page.keyboard.up('Shift');
+                    assert.ok(Number(await phase.inputValue()) > before + 1, name + ' did not change phase');
+                } else {
+                    await page.waitForFunction(old => document.querySelector('.bloch-stage').dataset.rotation !== old, before);
+                }
                 assert.equal(await page.locator('.piano-key.held').count(), 1);
-                assert.ok(await level() > 0.0001);
+                assert.notEqual(await routedValue.textContent(), originalParameter, name + ' route did not respond');
+                const dragged = await level();
+                assert.ok(dragged > 0.0001 && dragged < 0.97, name + ' invalid dragged level: ' + dragged);
+                await button('全部停音').click();
+                await page.getByLabel('测量过渡秒数').fill('1.8');
+                await button('测量 Z').click();
+                const measured = await level();
+                assert.ok(measured > 0.0001 && measured < 0.97, name + ' invalid measurement level: ' + measured);
+                await page.getByLabel('取消测量').click();
+                playingChecks[name] = { dragged, measured };
             }
             const project = await save();
             await button('全部停音').click();
@@ -150,7 +171,7 @@ async function main() {
         await page.setViewportSize({ width: 390, height: 844 });
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true);
         assert.deepEqual(errors, []);
-        console.log(JSON.stringify({ samples: samples.length, peaks: levels, circuitRecall: true, reversePatch: true, lockedShuffle: true, errors }, null, 2));
+        console.log(JSON.stringify({ samples: samples.length, peaks: levels, playingChecks, circuitRecall: true, reversePatch: true, lockedShuffle: true, errors }, null, 2));
     } finally { await browser.close(); }
 }
 
