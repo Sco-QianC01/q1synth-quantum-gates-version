@@ -294,8 +294,14 @@
 .midi-select .midi-retry { min-width: 28px; min-height: 32px; padding: 4px 6px; }
 .octave { display: flex; align-items: center; gap: 6px; }.octave span { min-width: 24px; text-align: center; }
 .performance-toolbar button { background: #5a5a5a; }.performance-toolbar .panic { color: var(--coral); }
+.keyboard-controls:not([hidden]) { display: contents; }
+.performance-actions { display: flex; align-items: center; gap: 4px; }
+.performance.performance--collapsed { padding-top: 4px; padding-bottom: 4px; }
+.performance--collapsed .performance-toolbar { display: flex; justify-content: flex-end; gap: 8px; margin-bottom: 0; }
+.performance--collapsed .measure-actions { display: flex; gap: 4px; }
 .master-volume { display: flex; align-items: center; gap: 14px; margin-left: auto; width: 180px; white-space: nowrap; color: var(--muted); font-size: 11px; }
 .performance-bottom { display: flex; gap: 24px; }
+.performance-bottom[hidden] { display: none; }
 .performance-instrument { flex: 1; min-width: 0; }
 .keyboard-scroll { min-width: 0; overflow-x: auto; }
 .performance-envelopes { display: flex; gap: 24px; padding-top: 12px; }
@@ -408,7 +414,9 @@
     .octave { grid-column: 1; grid-row: 2; gap: 2px; }
     .octave button { min-width: 28px; padding: 4px; }
     .drone-button { grid-column: 2; grid-row: 2; }
-    .panic { grid-column: 3; grid-row: 2; }
+    .performance-actions { grid-column: 3; grid-row: 2; }
+    .workbench .performance-actions button { padding-inline: 5px; }
+    .performance:not(.performance--collapsed) .performance-actions .panic span { display: none; }
     .piano, .workbench .piano-key.white { height: 88px; }
     .workbench .piano-key.black { height: 54px; }
     .workbench .piano-key { padding-bottom: 6px; gap: 4px; }

@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import * as Tone from 'tone';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import { faAtom, faCodeBranch, faSliders, faWaveSquare, faSave, faFolderOpen, faDownload, faPlus, faTrash, faArrowUp, faArrowDown, faStop, faInfinity, faRotateLeft, faDice, faMinus, faPlug, faLock, faLockOpen } from '@fortawesome/free-solid-svg-icons';
+import { faAtom, faCodeBranch, faSliders, faWaveSquare, faSave, faFolderOpen, faDownload, faPlus, faTrash, faArrowUp, faArrowDown, faStop, faInfinity, faRotateLeft, faDice, faChevronDown, faChevronUp, faMinus, faPlug, faLock, faLockOpen } from '@fortawesome/free-solid-svg-icons';
 import { useAppDispatch, useAppSelector } from '../../app/hooks';
 import { setActiveInput, enableMidi, replaceMidiMappings } from '../../midi/midiSlice';
 import { useMidiLearning } from '../../midi/useMidiLearning';
@@ -103,6 +103,9 @@ export default function Workbench() {
     const [presentation, setPresentation] = useState<'edit' | 'perform' | 'stage'>('edit');
     const performing = presentation !== 'edit';
     const onStage = presentation === 'stage';
+    const [editorKeyboardOpen, setEditorKeyboardOpen] = useState(true);
+    const [performanceKeyboardOpen, setPerformanceKeyboardOpen] = useState(false);
+    const keyboardOpen = performing ? performanceKeyboardOpen : editorKeyboardOpen;
     const [quickMidiOpen, setQuickMidiOpen] = useState(false);
     const tab = performing ? 'qubits' : editTab;
     const [selected, setSelected] = useState('q0');
@@ -154,7 +157,7 @@ export default function Workbench() {
         if (!performing || onStage) return;
         qubitStrip.current?.children[index]?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
         blochGrid.current?.children[index]?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
-    }, [performing, onStage, index]);
+    }, [performing, onStage, index, keyboardOpen]);
     const vector = displayVectors[index];
     const stateAngles = getOutputAngles(vector, displayRotations[index]);
     const values = formatQuantumParams(synthesis, routes, program, controls, quantum.transition);
@@ -341,6 +344,19 @@ export default function Workbench() {
         onAllNotesOff: () => { measureRequest.current++; dispatch(allNotesOff()); setDrone(false); midiLearning.cancel(); },
         onControlChange: midiLearning.onControlChange,
     });
+    const releaseScreenNote = input.release;
+    useLayoutEffect(() => {
+        if (keyboardOpen && !onStage) return;
+        pointerNotes.current.forEach((_, pointerId) => releaseScreenNote(`pointer:${pointerId}`));
+        pointerNotes.current.clear();
+    }, [keyboardOpen, onStage, releaseScreenNote]);
+    const toggleKeyboard = () => {
+        if (keyboardOpen && quickMidiOpen) {
+            setQuickMidiOpen(false);
+            cancelMidiLearning();
+        }
+        (performing ? setPerformanceKeyboardOpen : setEditorKeyboardOpen)(!keyboardOpen);
+    };
     useMeasurement();
     const panic = () => { measureRequest.current++; pointerNotes.current.clear(); input.releaseAll(); setDrone(false); };
     const restoreOutput = () => { measureRequest.current++; dispatch(clearMeasurement()); };
@@ -747,6 +763,13 @@ export default function Workbench() {
     const previewSource = preview?.item.kind === 'patch' ? preview.item.source : undefined;
     const previewColor = tab === 'qubits' && previewSource
         ? cableColors[program.qubits.findIndex(qubit => qubit.id === previewSource.qubit)] : undefined;
+    const measureActions = (
+        <div className="measure-actions">
+            <button className="measure-button" disabled={measuring} onClick={measure}><FontAwesomeIcon icon={faDice} />{measuring ? `${measurementPhase} ${Math.round((quantum.transition?.progress || 0) * 100)}%` : '测量 Z'}</button>
+            <button aria-label={measuring ? '取消测量' : '恢复电路输出'} title={measuring ? '取消测量' : '恢复电路输出'} onClick={restoreOutput}><FontAwesomeIcon icon={measuring ? faStop : faRotateLeft} /></button>
+        </div>
+    );
+
     return <div className={`workbench${performing ? ' workbench--perform' : ''}${onStage ? ' workbench--stage' : ''}`} {...drag.handlers}
         onKeyDown={event => {
             if ((event.key === 'Backspace' || event.key === 'Delete') && !event.defaultPrevented &&
@@ -843,6 +866,7 @@ export default function Workbench() {
                 }
                 if (!performing) {
                     setPresetsOpen(false);
+                    setPerformanceKeyboardOpen(false);
                 }
                 setQuickMidiOpen(false);
                 cancelMidiLearning();
@@ -1014,26 +1038,36 @@ export default function Workbench() {
                     {tab === 'sound' && soundPanel()}
                     {tab === 'midi' && <MidiMappingPanel learning={midiLearning} />}
                 </div>
-                <section className="performance" aria-label="演奏控制">
+                <section className={`performance${keyboardOpen ? '' : ' performance--collapsed'}`} aria-label="演奏控制">
                     <div className="performance-toolbar">
-                        <div className="midi-select"><label>MIDI<select aria-label="MIDI 输入" value={midi.activeInputID} onChange={event => dispatch(setActiveInput(event.target.value))}>
-                            <option value="">{midi.isEnabled ? '无设备' : midi.error === 'denied' ? '未授权' : midi.error === 'unsupported' ? '不支持' : '未连接'}</option>
-                            {midi.inputs.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-                            <button className="midi-retry" type="button" aria-label="重新连接 MIDI" title={midi.error === 'unsupported' ? '浏览器不支持 Web MIDI' : '重新连接 MIDI'}
-                                disabled={midi.error === 'unsupported'} onClick={() => void dispatch(enableMidi())}><FontAwesomeIcon icon={faPlug} /></button></div>
-                        {performing && <button type="button" aria-expanded={quickMidiOpen} aria-controls="performance-midi" onClick={() => {
-                            if (quickMidiOpen) cancelMidiLearning();
-                            setQuickMidiOpen(!quickMidiOpen);
-                        }}>MIDI 学习</button>}
-                        <div className="octave"><button aria-label="降低八度" title="降低八度" disabled={baseNote <= 12} onClick={() => { panic(); setBaseNote(baseNote - 12); }}><FontAwesomeIcon icon={faMinus} /></button><span>C{baseNote / 12 - 1}</span><button aria-label="升高八度" title="升高八度" disabled={baseNote >= 96} onClick={() => { panic(); setBaseNote(baseNote + 12); }}><FontAwesomeIcon icon={faPlus} /></button></div>
-                        <button className="drone-button" aria-pressed={drone} onClick={() => setDrone(!drone)}><FontAwesomeIcon icon={faInfinity} /> 持续音</button>
-                        <button className="panic" aria-label="全部停音" title="全部停音" onClick={panic}><FontAwesomeIcon icon={faStop} /> 停音</button>
-                        <label className="master-volume">音量{paramSlider(synthesis.params.globalParams[0], 0)}</label>
+                        <div id="keyboard-controls" className="keyboard-controls" hidden={!keyboardOpen}>
+                            <div className="midi-select"><label>MIDI<select aria-label="MIDI 输入" value={midi.activeInputID} onChange={event => dispatch(setActiveInput(event.target.value))}>
+                                <option value="">{midi.isEnabled ? '无设备' : midi.error === 'denied' ? '未授权' : midi.error === 'unsupported' ? '不支持' : '未连接'}</option>
+                                {midi.inputs.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+                                <button className="midi-retry" type="button" aria-label="重新连接 MIDI" title={midi.error === 'unsupported' ? '浏览器不支持 Web MIDI' : '重新连接 MIDI'}
+                                    disabled={midi.error === 'unsupported'} onClick={() => void dispatch(enableMidi())}><FontAwesomeIcon icon={faPlug} /></button></div>
+                            {performing && <button type="button" aria-expanded={quickMidiOpen} aria-controls="performance-midi" onClick={() => {
+                                if (quickMidiOpen) cancelMidiLearning();
+                                setQuickMidiOpen(!quickMidiOpen);
+                            }}>MIDI 学习</button>}
+                            <div className="octave"><button aria-label="降低八度" title="降低八度" disabled={baseNote <= 12} onClick={() => { panic(); setBaseNote(baseNote - 12); }}><FontAwesomeIcon icon={faMinus} /></button><span>C{baseNote / 12 - 1}</span><button aria-label="升高八度" title="升高八度" disabled={baseNote >= 96} onClick={() => { panic(); setBaseNote(baseNote + 12); }}><FontAwesomeIcon icon={faPlus} /></button></div>
+                            <button className="drone-button" aria-pressed={drone} onClick={() => setDrone(!drone)}><FontAwesomeIcon icon={faInfinity} /> 持续音</button>
+                            <label className="master-volume">音量{paramSlider(synthesis.params.globalParams[0], 0)}</label>
+                        </div>
+                        {!keyboardOpen && measureActions}
+                        <div className="performance-actions">
+                            <button className="panic" aria-label="全部停音" title="全部停音" onClick={panic}><FontAwesomeIcon icon={faStop} /> <span>停音</span></button>
+                            <button type="button" className="keyboard-fold" aria-expanded={keyboardOpen}
+                                aria-controls="keyboard-controls performance-keyboard" aria-label={keyboardOpen ? '收起键盘' : '展开键盘'}
+                                onClick={toggleKeyboard}>
+                                <FontAwesomeIcon icon={keyboardOpen ? faChevronDown : faChevronUp} />{keyboardOpen ? ' 收起' : ' 展开键盘'}
+                            </button>
+                        </div>
                     </div>
-                    {performing && <section id="performance-midi" className="performance-midi" aria-label="演奏 MIDI 学习" hidden={!quickMidiOpen}>
+                    {performing && <section id="performance-midi" className="performance-midi" aria-label="演奏 MIDI 学习" hidden={!quickMidiOpen || !keyboardOpen}>
                         {quickMidiOpen && <MidiMappingPanel learning={midiLearning} qubitId={active.id} />}
                     </section>}
-                    <div className="performance-bottom">
+                    <div id="performance-keyboard" className="performance-bottom" hidden={!keyboardOpen}>
                         <div className="performance-instrument">
                         <div className="keyboard-scroll"><div className="piano" aria-label="屏幕键盘">
                             {Array.from({ length: 25 }, (_, offset) => {
@@ -1076,10 +1110,7 @@ export default function Workbench() {
                                 onChange={event => { const value = Number(event.target.value); if (value >= 0.01 && value <= 30) dispatch(setMeasureTime(value)); }} />s</label>
                             <label className="reset-measure"><input type="checkbox" aria-label="测后归零" checked={synthesis.resetAfterMeasure} disabled={measuring}
                                 onChange={event => dispatch(setResetAfterMeasure(event.target.checked))} />测后归零 |0⟩</label>
-                            <div className="measure-actions">
-                                <button className="measure-button" disabled={measuring} onClick={measure}><FontAwesomeIcon icon={faDice} />{measuring ? `${measurementPhase} ${Math.round((quantum.transition?.progress || 0) * 100)}%` : '测量 Z'}</button>
-                                <button aria-label={measuring ? '取消测量' : '恢复电路输出'} title={measuring ? '取消测量' : '恢复电路输出'} onClick={restoreOutput}><FontAwesomeIcon icon={measuring ? faStop : faRotateLeft} /></button>
-                            </div>
+                            {keyboardOpen && measureActions}
                             <progress aria-label="测量进度" max="1" value={quantum.transition?.progress || 0} />
                         </div>
                     </div>

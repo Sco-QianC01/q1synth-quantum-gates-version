@@ -408,6 +408,7 @@ async function main() {
         await openPreset('冷雾颗粒');
         await wave.waitFor();
         await button('演奏模式').click();
+        await button('展开键盘').click();
         const livePatch = page.getByRole('region', { name: '演奏接线' });
         await livePatch.waitFor();
         assert.equal(await page.getByRole('navigation', { name: '工作台' }).isVisible(), false);

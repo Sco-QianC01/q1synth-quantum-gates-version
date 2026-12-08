@@ -290,6 +290,7 @@ async function main() {
         await tab('量子比特');
         await page.getByLabel('添加量子比特', { exact: true }).click();
         await page.getByRole('button', { name: '演奏模式', exact: true }).click();
+        await page.getByRole('button', { name: '展开键盘', exact: true }).click();
         const quick = page.getByRole('button', { name: 'MIDI 学习', exact: true });
         const quickPanel = page.getByRole('region', { name: '演奏 MIDI 学习' });
         await quick.click();
