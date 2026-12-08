@@ -53,9 +53,11 @@
 .runtime-status > button { padding-inline: 8px; border-color: var(--line); }
 .wb-content { min-height: 0; flex: 1; overflow-y: auto; padding: 14px 24px 18px; }
 .wb-content--qubits { display: flex; flex-direction: column; }
-.qubit-strip { display: flex; flex-shrink: 0; gap: 6px; margin-bottom: 14px; flex-wrap: wrap; }
+.qubit-toolbar { display: flex; align-items: flex-start; gap: 8px; flex-shrink: 0; margin-bottom: 14px; }
+.qubit-strip { display: flex; min-width: 0; gap: 6px; flex-wrap: wrap; }
+.qubit-actions { display: flex; flex: none; gap: 4px; }
+.workbench .qubit-actions button { min-width: 34px; padding-inline: 8px; white-space: nowrap; }
 .qubit-strip button { min-width: 68px; border-color: var(--line); display: flex; justify-content: center; align-items: center; gap: 12px; }
-.qubit-strip button:last-child { min-width: 34px; }
 .qubit-strip button span { color: inherit; opacity: .75; font-size: 11px; }
 .qubits-view { position: relative; flex: 1; display: grid; grid-template-columns: 300px minmax(280px,1fr); column-gap: 16px; min-height: 0; }
 .performance-side { min-width: 0; min-height: 0; overflow-y: auto; padding-right: 18px; scrollbar-width: thin; scroll-padding-top: 44px; }
@@ -343,7 +345,7 @@
     .workbench .piano-key { padding-bottom: 6px; gap: 4px; }
     .performance-envelopes { padding-top: 8px; }
     .wb-content { padding-top: 10px; padding-bottom: 12px; }
-    .qubit-strip { margin-bottom: 10px; }
+    .qubit-toolbar { margin-bottom: 10px; }
 }
 @media (max-width: 800px) {
     .wb-nav { width: 60px; }.wb-nav button { min-height: 68px; }
@@ -386,11 +388,11 @@
     .engine-tabs { flex: 1; min-width: 0; gap: 4px; }
     .engine-tabs button { flex: 1 0 auto; min-width: 0; padding: 4px 3px; }
     .wb-content { padding-top: 10px; }
-    .qubit-strip { margin-bottom: 8px; gap: 4px; }
-    .qubit-strip { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 3px; }
+    .qubit-toolbar { margin-bottom: 8px; gap: 5px; }
+    .qubit-strip { gap: 4px; flex-wrap: nowrap; overflow-x: auto; padding-bottom: 3px; }
     .qubit-strip button { flex-shrink: 0; min-width: 58px; gap: 6px; }
     .wb-content--qubits { scroll-padding-top: 50px; }
-    .wb-content--qubits .qubit-strip { position: sticky; top: 0; z-index: 5; background: var(--surface); }
+    .wb-content--qubits .qubit-toolbar { position: sticky; top: 0; z-index: 5; background: var(--surface); }
     .performance-patch-tools { top: 36px; }
     .bloch-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(190px, auto); gap: 7px; }
     .bloch-overview-item { padding-left: 5px; padding-right: 5px; }
@@ -436,7 +438,7 @@
 .workbench--perform .project-tools,
 .workbench--perform .wb-nav,
 .workbench--perform .preparation,
-.workbench--perform .qubit-strip button:last-child { display: none; }
+.workbench--perform .qubit-actions { display: none; }
 .workbench--perform .performance-bottom, .workbench--perform .performance-toolbar { max-width: 1440px; }
 .workbench .stage-toggle { border-color: var(--line); }
 .workbench--perform .stage-toggle + .performance-mode-toggle { margin-left: 0; }
@@ -452,7 +454,7 @@
 .workbench--stage, .workbench--stage .wb-header { background: #20282d; }
 .workbench--stage .wb-header { border-color: transparent; }
 .stage-qubit { color: #d7e2e7; font: 13px monospace; }
-.workbench--stage :is(.wb-header h1, .wb-toolbar, .qubit-strip, .performance-side, .performance, .wb-footer,
+.workbench--stage :is(.wb-header h1, .wb-toolbar, .qubit-toolbar, .performance-side, .performance, .wb-footer,
     .state-view > header, .bloch-overview-item > header, .sphere-ports, .vector-values, .sphere-gestures,
     .bloch-overview-item:not(.selected)) { display: none; }
 .workbench--stage .wb-content { display: flex; overflow: hidden; padding: 0; }

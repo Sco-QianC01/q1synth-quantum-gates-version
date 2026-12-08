@@ -602,6 +602,33 @@ async function main() {
         await lock.click();
         assert.equal(await modulation.isEnabled(), true);
         checks.actiasCircuitAndMapping = true;
+
+        await page.evaluate(() => localStorage.removeItem('q1synth.project.v1'));
+        await page.reload();
+        const removeWire = page.getByRole('button', { name: '删除量子比特', exact: true });
+        const activeSpheres = page.locator('.bloch-overview-item');
+        for (const [width, height, total] of [[1366, 768, 2], [390, 844, 6], [320, 740, 6]]) {
+            await page.setViewportSize({ width, height });
+            assert.equal(await removeWire.isDisabled(), true);
+            for (let i = 1; i < total; i++) await addWire.click();
+            assert.equal(await activeSpheres.count(), total);
+            await page.getByLabel('快速选择量子比特 q' + (total - 1), { exact: true }).click();
+            assert.match(await removeWire.innerText(), new RegExp('q' + (total - 1) + '$'));
+            const actionsVisible = await page.getByRole('group', { name: '量子比特管理' }).evaluate(group =>
+                [...group.querySelectorAll('button')].every(button => {
+                    const rect = button.getBoundingClientRect();
+                    const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+                    return hit?.closest('button') === button;
+                }));
+            assert.equal(actionsVisible, true, 'Qubit controls are clipped at viewport width ' + width);
+            for (let remaining = total - 1; remaining >= 1; remaining--) {
+                await removeWire.click();
+                assert.equal(await activeSpheres.count(), remaining);
+            }
+            assert.equal(await removeWire.isDisabled(), true);
+            assert.equal(await addWire.isEnabled(), true);
+        }
+        checks.qubitControlsVisibleAndDeletable = true;
         assert.deepEqual(errors, []);
         checks.errors = errors;
         fs.writeFileSync(path.join(directory, 'checks.json'), JSON.stringify(checks, null, 2));

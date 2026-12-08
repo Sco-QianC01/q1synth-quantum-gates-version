@@ -869,14 +869,28 @@ export default function Workbench() {
                     </div>
                 </div>
                 <div className={`wb-content wb-content--${tab}`} ref={workbenchContent}>
-                    <div className="qubit-strip" ref={qubitStrip}>
-                        {program.qubits.map((qubit, i) => <button key={qubit.id} aria-label={`快速选择量子比特 q${i}`} aria-pressed={active.id === qubit.id} onClick={() => {
-                            setSelected(qubit.id);
-                            blochGrid.current?.children[i]?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-                        }}>
-                            q{i}<span title="该量子比特测得 |1⟩ 的概率">P(1) {probabilityText(controls.marginalProbabilities[i])}</span>
-                        </button>)}
-                        <button title="添加量子比特" aria-label="添加量子比特" disabled={program.qubits.length >= 6} onClick={() => dispatch(addQubit())}><FontAwesomeIcon icon={faPlus} /></button>
+                    <div className="qubit-toolbar">
+                        <div className="qubit-strip" ref={qubitStrip}>
+                            {program.qubits.map((qubit, i) => <button key={qubit.id} aria-label={`快速选择量子比特 q${i}`} aria-pressed={active.id === qubit.id} onClick={() => {
+                                setSelected(qubit.id);
+                                blochGrid.current?.children[i]?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+                            }}>
+                                q{i}<span title="该量子比特测得 |1⟩ 的概率">P(1) {probabilityText(controls.marginalProbabilities[i])}</span>
+                            </button>)}
+                        </div>
+                        <div className="qubit-actions" role="group" aria-label="量子比特管理">
+                            <button type="button" title="添加量子比特" aria-label="添加量子比特"
+                                disabled={program.qubits.length >= 6} onClick={() => dispatch(addQubit())}><FontAwesomeIcon icon={faPlus} /></button>
+                            <button type="button" title={program.qubits.length === 1 ? '至少保留一个量子比特' : `删除量子比特 q${index}`}
+                                aria-label="删除量子比特" disabled={program.qubits.length === 1} onClick={() => {
+                                    if (program.gates.some(gate => operationWires(gate).includes(active.id)) &&
+                                        !window.confirm(`删除 q${index} 及其关联门，是否继续？`)) return;
+                                    const nearby = program.qubits[index - 1] || program.qubits[index + 1];
+                                    if (!nearby) return;
+                                    dispatch(removeQubit(active.id));
+                                    setSelected(nearby.id);
+                                }}><FontAwesomeIcon icon={faTrash} /> 删除 q{index}</button>
+                        </div>
                     </div>
                     {tab === 'qubits' && <div className="qubits-view" ref={patchBoard}>
                         <div className="performance-side" ref={performanceSide}>
@@ -901,10 +915,7 @@ export default function Workbench() {
                                 {patchRows(true, false, true)}
                             </section>
                             <section className="preparation">
-                                <header><h2>量子比特 · q{index}</h2><button title="删除量子比特" aria-label="删除量子比特" disabled={program.qubits.length === 1} onClick={() => {
-                                    if (program.gates.some(gate => operationWires(gate).includes(active.id)) && !window.confirm('删除量子比特及其关联门，是否继续？')) return;
-                                    dispatch(removeQubit(active.id));
-                                }}><FontAwesomeIcon icon={faTrash} /></button></header>
+                                <header><h2>量子比特 · q{index}</h2></header>
                                 <div className="output-angle-label">{vector.radius < directionThreshold ? '输出旋转 · 空环参考' : '输出角度'}</div>
                                 {(['theta', 'phi'] as const).map((axis, i) => <label className={`angle angle-${i}`} key={axis}>
                                     <span title={axis === 'theta' ? '极角，从 |0⟩ 指向 |1⟩' : '方位角，绕 Z 轴'}>{['θ', 'φ'][i]}</span>
